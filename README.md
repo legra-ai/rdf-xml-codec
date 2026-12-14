@@ -4,7 +4,8 @@ Planned Rust reader and writer for RDF/XML.
 
 The first reader emits shared `rdf-structural-model` triples from a Tokio
 `AsyncRead`. It awaits the consumer with at most 8 KiB of input read-ahead
-and requires a document byte budget. The reader supports UTF-8 XML 1.0
+and requires a document byte budget. Separate configurable XML event and
+decoded literal limits default to 128 KiB and 1 MiB. The reader supports UTF-8 XML 1.0
 `rdf:RDF` documents with identified node elements, typed nodes,
 `rdf:resource` and `rdf:nodeID` objects, lexical literals, and inherited
 `xml:base` and `xml:lang`.
