@@ -2,7 +2,19 @@
 
 Planned Rust reader and writer for RDF/XML.
 
-Development is at the repository setup stage. The goal is a reusable codec with explicit resource limits and documented streaming behavior.
+The first reader emits shared `rdf-structural-model` triples from a Tokio
+`AsyncRead`. It awaits the consumer with at most 8 KiB of input read-ahead
+and requires a document byte budget. The reader supports UTF-8 XML 1.0
+`rdf:RDF` documents with identified node elements, typed nodes,
+`rdf:resource` and `rdf:nodeID` objects, lexical literals, and inherited
+`xml:base` and `xml:lang`.
+
+Nested node elements, anonymous node allocation, reification, collection
+syntax, property attributes, XML literals, non-ASCII XML names, and RDF 1.2
+extensions remain outside this first slice. Unsupported constructs return an
+error. If parsing or the consumer fails, triples already accepted by the
+consumer remain accepted. Use a transactional consumer for atomic ingestion.
+A writer and official conformance suite qualification are upcoming.
 
 ## Standards and conformance targets
 

@@ -1,0 +1,140 @@
+use std::convert::Infallible;
+use std::num::NonZeroUsize;
+
+use iri_rfc3987::Iri;
+use rdf_structural_model::{Subject, Term, Triple};
+use rdf_xml_codec::{Config, Error, read};
+
+fn config(bytes: usize) -> Config {
+    Config::new(
+        Iri::parse_owned("urn:scope".into()).unwrap(),
+        Iri::parse_owned("https://example.org/a/".into()).unwrap(),
+        NonZeroUsize::new(bytes).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn reads_typed_nodes_scoped_blanks_and_literals() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:" xml:lang="en">
+      <e:Thing r:nodeID="node">
+        <e:name>A&amp;B&#x21;</e:name>
+        <e:link r:resource="next"/>
+        <e:other r:nodeID="node"/>
+      </e:Thing>
+    </r:RDF>"#;
+    let mut triples = Vec::new();
+    read(xml.as_slice(), &config(4096), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 4);
+    assert_eq!(
+        triples[0].predicate().as_str(),
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+    );
+    let Subject::BlankNode(subject) = triples[0].subject() else {
+        panic!("expected blank")
+    };
+    assert_eq!(triples[3].object(), &Term::BlankNode(subject.clone()));
+    let Term::Literal(literal) = triples[1].object() else {
+        panic!("expected literal")
+    };
+    assert_eq!(literal.lexical(), "A&B!");
+    assert_eq!(
+        triples[2].object(),
+        &Term::Iri(Iri::parse_owned("https://example.org/a/next".into()).unwrap())
+    );
+}
+
+#[tokio::test]
+async fn refuses_unsupported_properties_and_bounds_document_bytes() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:">
+       <r:Description r:about="urn:x"><e:p r:parseType="Collection"/></r:Description>
+    </r:RDF>"#;
+    let sink = async |_triple: Triple| Ok::<_, Infallible>(());
+    assert!(matches!(
+        read(xml.as_slice(), &config(4096), sink).await,
+        Err(Error::Unsupported(_))
+    ));
+    assert!(matches!(
+        read(xml.as_slice(), &config(8), sink).await,
+        Err(Error::InputLimit { limit: 8 })
+    ));
+}
+
+#[tokio::test]
+async fn a_sink_error_stops_before_more_triples() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:">
+       <e:Thing r:about="urn:x"><e:p>second</e:p></e:Thing>
+    </r:RDF>"#;
+    let mut received = 0;
+    let result = read(xml.as_slice(), &config(4096), async |_| {
+        received += 1;
+        Err("reject")
+    })
+    .await;
+    assert!(matches!(result, Err(Error::Sink("reject"))));
+    assert_eq!(received, 1);
+}
+
+#[tokio::test]
+async fn stalled_sink_stops_reads_beyond_the_one_input_buffer() {
+    use std::cell::Cell;
+    use std::future::{Future, pending};
+    use std::pin::{Pin, pin};
+    use std::task::{Context, Poll};
+    use tokio::io::{AsyncRead, ReadBuf};
+
+    struct Measured<'a> {
+        bytes: &'a [u8],
+        read: &'a Cell<usize>,
+    }
+
+    impl AsyncRead for Measured<'_> {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            output: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            let before = output.filled().len();
+            let result = Pin::new(&mut self.bytes).poll_read(cx, output);
+            self.read
+                .set(self.read.get() + output.filled().len() - before);
+            result
+        }
+    }
+
+    let mut xml =
+        br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:">
+        <e:Thing r:about="urn:x">"#
+            .to_vec();
+    xml.extend(std::iter::repeat_n(b' ', 16_384));
+    xml.extend_from_slice(b"</e:Thing></r:RDF>");
+    let read_bytes = Cell::new(0);
+    let emitted = Cell::new(0);
+    let cfg = config(xml.len());
+    let mut reader = pin!(read(
+        Measured {
+            bytes: &xml,
+            read: &read_bytes
+        },
+        &cfg,
+        async |_| {
+            emitted.set(emitted.get() + 1);
+            pending::<Result<(), Infallible>>().await
+        },
+    ));
+
+    for _ in 0..2 {
+        assert!(
+            reader
+                .as_mut()
+                .poll(&mut Context::from_waker(std::task::Waker::noop()))
+                .is_pending()
+        );
+        assert_eq!(emitted.get(), 1);
+        assert_eq!(read_bytes.get(), 8192);
+    }
+}
