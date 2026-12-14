@@ -6,6 +6,8 @@ Development is at the repository setup stage. The goal is a reusable codec with 
 
 ## Standards and conformance targets
 
+Read and write [RDF/XML 1.1](https://www.w3.org/TR/rdf-syntax-grammar/) and [RDF/XML 1.2](https://www.w3.org/TR/rdf12-xml/).
+
 The shared RDF stack targets full [RDF 1.1](https://www.w3.org/TR/rdf11-concepts/) and
 [RDF 1.2](https://www.w3.org/TR/rdf12-concepts/) support. Each RDF codec will
 track applicable syntax, processing and round-trip evidence separately by
