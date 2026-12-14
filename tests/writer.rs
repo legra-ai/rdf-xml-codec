@@ -1,0 +1,124 @@
+use std::convert::Infallible;
+use std::future::Future;
+use std::num::NonZeroUsize;
+use std::pin::pin;
+use std::task::Context;
+
+use iri_rfc3987::Iri;
+use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
+use rdf_xml_codec::{Config, WriteError, Writer, read};
+use tokio::io::duplex;
+
+fn iri(s: &str) -> Iri<String> {
+    Iri::parse_owned(s.into()).unwrap()
+}
+
+fn bound(n: usize) -> NonZeroUsize {
+    NonZeroUsize::new(n).unwrap()
+}
+
+#[tokio::test]
+async fn round_trips_late_blank_references_and_escaped_literal() {
+    let mut writer = Writer::new(Vec::new(), bound(4096));
+    let first = BlankNodeId::try_new(iri("urn:a"), "one".into()).unwrap();
+    let second = BlankNodeId::try_new(iri("urn:b"), "one".into()).unwrap();
+    for node in [&first, &second, &first] {
+        writer
+            .write(&Triple::new(
+                Subject::BlankNode(node.clone()),
+                iri("urn:p"),
+                Term::Literal(Literal::string("<&\r\u{1f600}")),
+            ))
+            .await
+            .unwrap();
+    }
+    let output = writer.finish().await.unwrap();
+    let mut triples = Vec::new();
+    read(
+        output.as_slice(),
+        &Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len())),
+        async |triple| {
+            triples.push(triple);
+            Ok::<_, Infallible>(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 3);
+    assert_ne!(triples[0].subject(), triples[1].subject());
+    assert_eq!(triples[0], triples[2]);
+    assert_eq!(
+        triples[0].object(),
+        &Term::Literal(Literal::string("<&\r\u{1f600}"))
+    );
+}
+
+#[tokio::test]
+async fn fragment_limit_does_not_corrupt_an_empty_document() {
+    let mut writer = Writer::new(Vec::new(), bound(16));
+    let too_long = Triple::new(
+        Subject::Iri(iri("urn:s")),
+        iri("urn:p"),
+        Term::Iri(iri("urn:o")),
+    );
+    assert!(matches!(
+        writer.write(&too_long).await,
+        Err(WriteError::FragmentLimit { limit: 16 })
+    ));
+    let output = writer.finish().await.unwrap();
+    read(
+        output.as_slice(),
+        &Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len())),
+        async |_| {
+            panic!("empty graph must not emit triples");
+            #[allow(unreachable_code)]
+            Ok::<_, Infallible>(())
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_a_stalled_writer_poisoned_after_partial_output() {
+    let (source, _blocked_peer) = duplex(1);
+    let mut writer = Writer::new(source, bound(4096));
+    let triple = Triple::new(
+        Subject::Iri(iri("urn:s")),
+        iri("urn:p"),
+        Term::Iri(iri("urn:o")),
+    );
+    {
+        let mut future = pin!(writer.write(&triple));
+        assert!(
+            future
+                .as_mut()
+                .poll(&mut Context::from_waker(std::task::Waker::noop()))
+                .is_pending()
+        );
+    }
+    assert!(matches!(
+        writer.write(&triple).await,
+        Err(WriteError::Stopped)
+    ));
+    assert!(matches!(writer.finish().await, Err(WriteError::Stopped)));
+}
+
+#[tokio::test]
+async fn io_failure_is_fatal_and_preserves_the_error() {
+    let (source, peer) = duplex(1);
+    drop(peer);
+    let mut writer = Writer::new(source, bound(4096));
+    let triple = Triple::new(
+        Subject::Iri(iri("urn:s")),
+        iri("urn:p"),
+        Term::Iri(iri("urn:o")),
+    );
+    assert!(
+        matches!(writer.write(&triple).await, Err(WriteError::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe)
+    );
+    assert!(matches!(
+        writer.write(&triple).await,
+        Err(WriteError::Stopped)
+    ));
+}

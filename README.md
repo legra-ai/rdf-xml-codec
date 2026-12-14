@@ -14,7 +14,14 @@ syntax, property attributes, XML literals, non-ASCII XML names, and RDF 1.2
 extensions remain outside this first slice. Unsupported constructs return an
 error. If parsing or the consumer fails, triples already accepted by the
 consumer remain accepted. Use a transactional consumer for atomic ingestion.
-A writer and official conformance suite qualification are upcoming.
+The first writer emits one bounded RDF/XML description per triple. It awaits
+the Tokio sink before accepting another triple and writes a valid empty
+document on finish. It encodes scoped blank identifiers without a document
+map and reports unsupported RDF terms or predicate names before emitting the
+fragment. Cancellation or an I/O error stops the writer because the sink may
+already contain partial XML.
+
+Official conformance suite qualification remains ahead.
 
 ## Standards and conformance targets
 

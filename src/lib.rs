@@ -409,3 +409,6 @@ fn check_text<E>(text: &str) -> Result<&str, Error<E>> {
     }
     Ok(text)
 }
+
+mod writer;
+pub use writer::{WriteError, Writer};
