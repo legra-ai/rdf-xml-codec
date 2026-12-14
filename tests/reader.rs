@@ -138,3 +138,44 @@ async fn stalled_sink_stops_reads_beyond_the_one_input_buffer() {
         assert_eq!(read_bytes.get(), 8192);
     }
 }
+
+#[tokio::test]
+async fn limits_individual_xml_events_independently_of_document_size() {
+    let mut xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#.to_vec();
+    for _ in 0..100 {
+        xml.extend_from_slice(b"<r:Description r:about=\"urn:node\"/>");
+    }
+    xml.extend_from_slice(b"</r:RDF>");
+    let cfg = config(xml.len()).with_state_limits(
+        NonZeroUsize::new(64).unwrap(),
+        NonZeroUsize::new(64).unwrap(),
+    );
+    let sink = async |_: Triple| Ok::<_, Infallible>(());
+    read(xml.as_slice(), &cfg, sink).await.unwrap();
+
+    let mut xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><!--"#.to_vec();
+    xml.extend(std::iter::repeat_n(b'x', 65));
+    xml.extend_from_slice(b"--></r:RDF>");
+    assert!(matches!(
+        read(xml.as_slice(), &cfg, sink).await,
+        Err(Error::EventLimit { limit: 64 })
+    ));
+}
+
+#[tokio::test]
+async fn limits_literal_accumulation_across_small_events() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:">
+      <r:Description r:about="urn:x"><e:p>a&amp;b</e:p></r:Description>
+    </r:RDF>"#;
+    let cfg = config(xml.len()).with_state_limits(
+        NonZeroUsize::new(128).unwrap(),
+        NonZeroUsize::new(2).unwrap(),
+    );
+    assert!(matches!(
+        read(xml.as_slice(), &cfg, async |_: Triple| Ok::<_, Infallible>(
+            ()
+        ))
+        .await,
+        Err(Error::LiteralLimit { limit: 2 })
+    ));
+}

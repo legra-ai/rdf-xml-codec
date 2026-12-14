@@ -13,11 +13,16 @@ const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 const READ_AHEAD_BYTES: usize = 8192;
 
+mod event_input;
+use event_input::EventInput;
+
 /// The document's blank node scope, initial base, and byte budget.
 pub struct Config {
     scope: Iri<String>,
     base: Iri<String>,
     max_bytes: NonZeroUsize,
+    max_event_bytes: usize,
+    max_literal_bytes: usize,
 }
 
 impl Config {
@@ -26,7 +31,19 @@ impl Config {
             scope,
             base,
             max_bytes,
+            max_event_bytes: 128 * 1024,
+            max_literal_bytes: 1024 * 1024,
         }
+    }
+    /// Set the per-event input budget and the decoded literal byte budget.
+    pub const fn with_state_limits(
+        mut self,
+        max_event_bytes: NonZeroUsize,
+        max_literal_bytes: NonZeroUsize,
+    ) -> Self {
+        self.max_event_bytes = max_event_bytes.get();
+        self.max_literal_bytes = max_literal_bytes.get();
+        self
     }
 }
 
@@ -39,6 +56,10 @@ pub enum Error<E> {
     Io(std::sync::Arc<std::io::Error>),
     #[error("document exceeds the {limit}-byte input budget")]
     InputLimit { limit: usize },
+    #[error("XML event exceeds the {limit}-byte input budget")]
+    EventLimit { limit: usize },
+    #[error("RDF/XML lexical literal exceeds the {limit}-byte budget")]
+    LiteralLimit { limit: usize },
     #[error("unsupported RDF/XML construct: {0}")]
     Unsupported(&'static str),
     #[error("invalid RDF/XML: {0}")]
@@ -80,9 +101,10 @@ struct Property {
 
 /// Read UTF-8 XML 1.0 RDF/XML and await the consumer for each triple.
 ///
-/// The input budget includes all XML bytes. Token buffers and literal
-/// accumulation are bounded by that budget; the supported element stack has
-/// at most three frames. The source may read ahead by one 8 KiB buffer.
+/// The input budget includes all XML bytes. The tokenizer and decoded literal
+/// each have separate budgets, defaulting to 128 KiB and 1 MiB respectively.
+/// The supported element stack has at most three frames. The source may read
+/// ahead by one 8 KiB buffer.
 ///
 /// Dropping the future stops parsing. Previously accepted triples remain in
 /// the caller's sink. Use a transactional sink if all-or-nothing is required.
@@ -92,10 +114,10 @@ where
     F: AsyncFnMut(Triple) -> Result<(), E>,
 {
     let limit = config.max_bytes.get();
-    let mut reader = NsReader::from_reader(BufReader::with_capacity(
+    let mut reader = NsReader::from_reader(EventInput::new(BufReader::with_capacity(
         READ_AHEAD_BYTES,
         source.take((limit as u64).saturating_add(1)),
-    ));
+    )));
     reader.config_mut().expand_empty_elements = true;
     reader.config_mut().check_comments = true;
     let mut buffer = Vec::new();
@@ -104,9 +126,17 @@ where
     let mut declaration_seen = false;
 
     loop {
+        reader.get_mut().begin(config.max_event_bytes);
         let event = reader.read_event_into_async(&mut buffer).await;
-        if reader.buffer_position() > limit as u64 || reader.get_ref().get_ref().limit() == 0 {
+        if reader.buffer_position() > limit as u64
+            || reader.get_ref().inner().get_ref().limit() == 0
+        {
             return Err(Error::InputLimit { limit });
+        }
+        if reader.get_ref().exceeded() {
+            return Err(Error::EventLimit {
+                limit: config.max_event_bytes,
+            });
         }
         let event = event.map_err(|error| match error {
             quick_xml::Error::Io(error) => Error::Io(error),
@@ -240,14 +270,22 @@ where
             }
             Event::Text(value) => {
                 check_text(value.as_ref())?;
-                append(&mut frames, &value.xml10_content())?;
+                append(
+                    &mut frames,
+                    &value.xml10_content(),
+                    config.max_literal_bytes,
+                )?;
             }
             Event::CData(value) => {
                 check_text(value.as_ref())?;
                 if !matches!(frames.last(), Some(Frame::Property(_))) {
                     return Err(Error::Syntax("CDATA outside a property"));
                 }
-                append(&mut frames, &value.xml10_content())?;
+                append(
+                    &mut frames,
+                    &value.xml10_content(),
+                    config.max_literal_bytes,
+                )?;
             }
             Event::GeneralRef(value) => {
                 if !matches!(frames.last(), Some(Frame::Property(_))) {
@@ -264,7 +302,11 @@ where
                         _ => return Err(Error::Unsupported("custom XML entity")),
                     },
                 };
-                append(&mut frames, character.encode_utf8(&mut [0; 4]))?;
+                append(
+                    &mut frames,
+                    character.encode_utf8(&mut [0; 4]),
+                    config.max_literal_bytes,
+                )?;
             }
             Event::Comment(value) => {
                 check_text(value.as_ref())?;
@@ -386,10 +428,13 @@ fn resolve<E>(text: &str, base: &Iri<String>) -> Result<Iri<String>, Error<E>> {
         .map_err(|_| Error::Syntax("IRI reference could not be resolved"))
 }
 
-fn append<E>(frames: &mut [Frame], text: &str) -> Result<(), Error<E>> {
+fn append<E>(frames: &mut [Frame], text: &str, limit: usize) -> Result<(), Error<E>> {
     check_text(text)?;
     match frames.last_mut() {
         Some(Frame::Property(p)) => {
+            if text.len() > limit - p.text.len() {
+                return Err(Error::LiteralLimit { limit });
+            }
             p.text.push_str(text);
             Ok(())
         }
