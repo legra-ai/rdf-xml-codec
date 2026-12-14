@@ -1,0 +1,411 @@
+//! Bounded, asynchronous RDF/XML input.
+
+use std::num::NonZeroUsize;
+
+use iri_rfc3987::{Iri, IriRef};
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::name::{NamespaceResolver, QName, ResolveResult};
+use quick_xml::{NsReader, XmlVersion};
+use rdf_structural_model::{BlankNodeId, LanguageTag, Literal, Subject, Term, Triple};
+use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
+
+const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const XML: &str = "http://www.w3.org/XML/1998/namespace";
+const READ_AHEAD_BYTES: usize = 8192;
+
+/// The document's blank node scope, initial base, and byte budget.
+pub struct Config {
+    scope: Iri<String>,
+    base: Iri<String>,
+    max_bytes: NonZeroUsize,
+}
+
+impl Config {
+    pub const fn new(scope: Iri<String>, base: Iri<String>, max_bytes: NonZeroUsize) -> Self {
+        Self {
+            scope,
+            base,
+            max_bytes,
+        }
+    }
+}
+
+/// A terminal read or sink failure.
+#[derive(Debug, thiserror::Error)]
+pub enum Error<E> {
+    #[error("XML parsing failed: {0}")]
+    Xml(#[from] quick_xml::Error),
+    #[error("RDF/XML input I/O failed: {0}")]
+    Io(std::sync::Arc<std::io::Error>),
+    #[error("document exceeds the {limit}-byte input budget")]
+    InputLimit { limit: usize },
+    #[error("unsupported RDF/XML construct: {0}")]
+    Unsupported(&'static str),
+    #[error("invalid RDF/XML: {0}")]
+    Syntax(&'static str),
+    #[error("triple consumer rejected a statement")]
+    Sink(E),
+}
+
+#[derive(Clone)]
+struct Context {
+    base: Iri<String>,
+    language: Option<LanguageTag>,
+}
+
+#[derive(Default)]
+struct Attributes {
+    base: Option<String>,
+    language: Option<String>,
+    about: Option<String>,
+    node_id: Option<String>,
+    resource: Option<String>,
+    datatype: Option<String>,
+}
+
+enum Frame {
+    Root(Context),
+    Node(Context, Subject),
+    Property(Box<Property>),
+}
+
+struct Property {
+    subject: Subject,
+    predicate: Iri<String>,
+    language: Option<LanguageTag>,
+    datatype: Option<Iri<String>>,
+    object: Option<Term>,
+    text: String,
+}
+
+/// Read UTF-8 XML 1.0 RDF/XML and await the consumer for each triple.
+///
+/// The input budget includes all XML bytes. Token buffers and literal
+/// accumulation are bounded by that budget; the supported element stack has
+/// at most three frames. The source may read ahead by one 8 KiB buffer.
+///
+/// Dropping the future stops parsing. Previously accepted triples remain in
+/// the caller's sink. Use a transactional sink if all-or-nothing is required.
+pub async fn read<R, F, E>(source: R, config: &Config, mut sink: F) -> Result<(), Error<E>>
+where
+    R: AsyncRead + Unpin,
+    F: AsyncFnMut(Triple) -> Result<(), E>,
+{
+    let limit = config.max_bytes.get();
+    let mut reader = NsReader::from_reader(BufReader::with_capacity(
+        READ_AHEAD_BYTES,
+        source.take((limit as u64).saturating_add(1)),
+    ));
+    reader.config_mut().expand_empty_elements = true;
+    reader.config_mut().check_comments = true;
+    let mut buffer = Vec::new();
+    let mut frames = Vec::new();
+    let mut root_found = false;
+    let mut declaration_seen = false;
+
+    loop {
+        let event = reader.read_event_into_async(&mut buffer).await;
+        if reader.buffer_position() > limit as u64 || reader.get_ref().get_ref().limit() == 0 {
+            return Err(Error::InputLimit { limit });
+        }
+        let event = event.map_err(|error| match error {
+            quick_xml::Error::Io(error) => Error::Io(error),
+            error => Error::Xml(error),
+        })?;
+        match event {
+            Event::Start(element) => {
+                let resolver = reader.resolver();
+                let (namespace, local) = resolver.resolve_element(element.name());
+                let (namespace, local) = expanded(namespace, local.as_ref())?;
+                let attrs = attributes(resolver, &element)?;
+                match frames.last() {
+                    None if !root_found && namespace == RDF && local == "RDF" => {
+                        if attrs.about.is_some()
+                            || attrs.node_id.is_some()
+                            || attrs.resource.is_some()
+                            || attrs.datatype.is_some()
+                        {
+                            return Err(Error::Unsupported("RDF root attributes"));
+                        }
+                        let context = apply_context(
+                            Context {
+                                base: config.base.clone(),
+                                language: None,
+                            },
+                            &attrs,
+                        )?;
+                        frames.push(Frame::Root(context));
+                        root_found = true;
+                    }
+                    None => return Err(Error::Syntax("expected exactly one rdf:RDF root")),
+                    Some(Frame::Root(context)) => {
+                        let context = apply_context(context.clone(), &attrs)?;
+                        if attrs.resource.is_some() || attrs.datatype.is_some() {
+                            return Err(Error::Unsupported("node property attributes"));
+                        }
+                        let subject = match (attrs.about.as_deref(), attrs.node_id.as_deref()) {
+                            (Some(about), None) => Subject::Iri(resolve(about, &context.base)?),
+                            (None, Some(id)) => Subject::BlankNode(blank(config, id)?),
+                            (None, None) => return Err(Error::Unsupported("anonymous node")),
+                            (Some(_), Some(_)) => {
+                                return Err(Error::Syntax("conflicting node identifiers"));
+                            }
+                        };
+                        if (namespace, local) != (RDF, "Description") {
+                            if namespace == RDF {
+                                return Err(Error::Unsupported("RDF vocabulary node name"));
+                            }
+                            let triple = Triple::new(
+                                subject.clone(),
+                                iri(format!("{RDF}type"))?,
+                                Term::Iri(iri(format!("{namespace}{local}"))?),
+                            );
+                            sink(triple).await.map_err(Error::Sink)?;
+                        }
+                        frames.push(Frame::Node(context, subject));
+                    }
+                    Some(Frame::Node(context, subject)) => {
+                        if attrs.about.is_some() {
+                            return Err(Error::Unsupported("property rdf:about"));
+                        }
+                        if namespace == RDF
+                            && matches!(
+                                local,
+                                "li" | "RDF"
+                                    | "Description"
+                                    | "ID"
+                                    | "about"
+                                    | "parseType"
+                                    | "resource"
+                                    | "nodeID"
+                                    | "datatype"
+                                    | "aboutEach"
+                                    | "aboutEachPrefix"
+                                    | "bagID"
+                            )
+                        {
+                            return Err(Error::Unsupported("reserved RDF property name"));
+                        }
+                        let context = apply_context(context.clone(), &attrs)?;
+                        let object = match (attrs.resource.as_deref(), attrs.node_id.as_deref()) {
+                            (Some(reference), None) => {
+                                Some(Term::Iri(resolve(reference, &context.base)?))
+                            }
+                            (None, Some(id)) => Some(Term::BlankNode(blank(config, id)?)),
+                            (None, None) => None,
+                            (Some(_), Some(_)) => {
+                                return Err(Error::Syntax("conflicting property objects"));
+                            }
+                        };
+                        let datatype = attrs
+                            .datatype
+                            .as_deref()
+                            .map(|value| resolve(value, &context.base))
+                            .transpose()?;
+                        if object.is_some() && datatype.is_some() {
+                            return Err(Error::Syntax("literal datatype on resource property"));
+                        }
+                        frames.push(Frame::Property(Box::new(Property {
+                            subject: subject.clone(),
+                            predicate: iri(format!("{namespace}{local}"))?,
+                            language: context.language,
+                            datatype,
+                            object,
+                            text: String::new(),
+                        })));
+                    }
+                    Some(Frame::Property(_)) => {
+                        return Err(Error::Unsupported("nested property content"));
+                    }
+                }
+            }
+            Event::End(_) => {
+                if let Some(Frame::Property(p)) = frames.pop() {
+                    let object = match (p.object, p.datatype, p.language) {
+                        (Some(object), _, _) if p.text.is_empty() => object,
+                        (Some(_), _, _) => return Err(Error::Syntax("text in resource property")),
+                        (None, Some(datatype), _) => Term::Literal(
+                            Literal::typed(p.text, datatype)
+                                .map_err(|_| Error::Syntax("invalid typed literal"))?,
+                        ),
+                        (None, None, Some(language)) => {
+                            Term::Literal(Literal::language_tagged(p.text, language))
+                        }
+                        (None, None, None) => Term::Literal(Literal::string(p.text)),
+                    };
+                    sink(Triple::new(p.subject, p.predicate, object))
+                        .await
+                        .map_err(Error::Sink)?;
+                }
+            }
+            Event::Text(value) => {
+                check_text(value.as_ref())?;
+                append(&mut frames, &value.xml10_content())?;
+            }
+            Event::CData(value) => {
+                check_text(value.as_ref())?;
+                if !matches!(frames.last(), Some(Frame::Property(_))) {
+                    return Err(Error::Syntax("CDATA outside a property"));
+                }
+                append(&mut frames, &value.xml10_content())?;
+            }
+            Event::GeneralRef(value) => {
+                if !matches!(frames.last(), Some(Frame::Property(_))) {
+                    return Err(Error::Syntax("entity reference outside a property"));
+                }
+                let character = match value.resolve_char_ref()? {
+                    Some(character) => character,
+                    None => match value.as_ref() {
+                        "lt" => '<',
+                        "gt" => '>',
+                        "amp" => '&',
+                        "apos" => '\'',
+                        "quot" => '"',
+                        _ => return Err(Error::Unsupported("custom XML entity")),
+                    },
+                };
+                append(&mut frames, character.encode_utf8(&mut [0; 4]))?;
+            }
+            Event::Comment(value) => {
+                check_text(value.as_ref())?;
+            }
+            Event::PI(value) => {
+                check_text(value.as_ref())?;
+            }
+            Event::Decl(declaration) if !root_found && !declaration_seen => {
+                if declaration.version()?.as_ref() != "1.0"
+                    || declaration
+                        .encoding()
+                        .transpose()
+                        .map_err(|_| Error::Syntax("invalid XML encoding declaration"))?
+                        .is_some_and(|value| !value.eq_ignore_ascii_case("UTF-8"))
+                {
+                    return Err(Error::Unsupported("only UTF-8 XML 1.0"));
+                }
+                declaration_seen = true;
+            }
+            Event::DocType(_) => return Err(Error::Unsupported("DTD")),
+            Event::Decl(_) | Event::Empty(_) => return Err(Error::Syntax("unexpected XML event")),
+            Event::Eof if root_found && frames.is_empty() => return Ok(()),
+            Event::Eof => return Err(Error::Syntax("missing or incomplete RDF root")),
+        }
+        buffer.clear();
+    }
+}
+
+fn attributes<E>(
+    resolver: &NamespaceResolver,
+    element: &BytesStart<'_>,
+) -> Result<Attributes, Error<E>> {
+    let mut result = Attributes::default();
+    for attr in element.attributes() {
+        let attr = attr.map_err(|_| Error::Syntax("invalid attribute"))?;
+        if attr.key.as_namespace_binding().is_some() {
+            check_text(&attr.value)?;
+            if attr.value.contains('&') {
+                return Err(Error::Unsupported("escaped namespace name"));
+            }
+            continue;
+        }
+        let (namespace, local) = resolver.resolve_attribute(QName(attr.key.as_ref()));
+        let (namespace, local) = expanded(namespace, local.as_ref())?;
+        let destination = match (namespace, local) {
+            (XML, "base") => &mut result.base,
+            (XML, "lang") => &mut result.language,
+            (RDF, "about") => &mut result.about,
+            (RDF, "nodeID") => &mut result.node_id,
+            (RDF, "resource") => &mut result.resource,
+            (RDF, "datatype") => &mut result.datatype,
+            _ => return Err(Error::Unsupported("attribute")),
+        };
+        let value = attr.normalized_value(XmlVersion::Explicit1_0)?;
+        check_text(&value)?;
+        if destination.replace(value.into_owned()).is_some() {
+            return Err(Error::Syntax("duplicate expanded attribute name"));
+        }
+    }
+    Ok(result)
+}
+
+fn expanded<'a, E>(
+    namespace: ResolveResult<'a>,
+    local: &'a str,
+) -> Result<(&'a str, &'a str), Error<E>> {
+    let ResolveResult::Bound(namespace) = namespace else {
+        return Err(Error::Syntax("expected a namespace-qualified name"));
+    };
+    let namespace = check_text(namespace.0)?;
+    let local = check_text(local)?;
+    if !ascii_name(local) {
+        return Err(Error::Unsupported("non-ASCII or malformed XML name"));
+    }
+    Ok((namespace, local))
+}
+
+fn ascii_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
+fn blank<E>(config: &Config, id: &str) -> Result<BlankNodeId, Error<E>> {
+    if !ascii_name(id) {
+        return Err(Error::Unsupported("non-ASCII or malformed rdf:nodeID"));
+    }
+    BlankNodeId::try_new(config.scope.clone(), id.to_owned())
+        .map_err(|_| Error::Syntax("invalid blank node label"))
+}
+
+fn apply_context<E>(mut context: Context, attributes: &Attributes) -> Result<Context, Error<E>> {
+    if let Some(base) = &attributes.base {
+        context.base = resolve(base, &context.base)?;
+    }
+    if let Some(language) = &attributes.language {
+        context.language = if language.is_empty() {
+            None
+        } else {
+            Some(
+                LanguageTag::try_new(language.clone())
+                    .map_err(|_| Error::Syntax("invalid language tag"))?,
+            )
+        };
+    }
+    Ok(context)
+}
+
+fn iri<E>(text: String) -> Result<Iri<String>, Error<E>> {
+    Iri::parse_owned(text).map_err(|_| Error::Syntax("invalid expanded IRI"))
+}
+
+fn resolve<E>(text: &str, base: &Iri<String>) -> Result<Iri<String>, Error<E>> {
+    IriRef::parse(text)
+        .map_err(|_| Error::Syntax("invalid IRI reference"))?
+        .resolve_against(base)
+        .map_err(|_| Error::Syntax("IRI reference could not be resolved"))
+}
+
+fn append<E>(frames: &mut [Frame], text: &str) -> Result<(), Error<E>> {
+    check_text(text)?;
+    match frames.last_mut() {
+        Some(Frame::Property(p)) => {
+            p.text.push_str(text);
+            Ok(())
+        }
+        _ if text
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n')) =>
+        {
+            Ok(())
+        }
+        _ => Err(Error::Syntax("unexpected text outside a property")),
+    }
+}
+
+fn check_text<E>(text: &str) -> Result<&str, Error<E>> {
+    if text.chars().any(|c| !matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
+        return Err(Error::Syntax("invalid XML 1.0 character"));
+    }
+    Ok(text)
+}
