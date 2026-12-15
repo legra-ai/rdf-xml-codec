@@ -1,0 +1,259 @@
+//! Compare results from the public RDF/XML reader to pinned W3C manifests.
+
+use std::collections::{BTreeMap, HashSet};
+use std::convert::Infallible;
+use std::num::NonZeroUsize;
+use std::path::{Component, Path};
+
+use iri_rfc3987::Iri;
+use oxrdf::{
+    BaseDirection, BlankNode, Graph, Literal, NamedNode, NamedNodeRef, NamedOrBlankNode,
+    NamedOrBlankNodeRef, Term, TermRef, Triple, dataset::CanonicalizationAlgorithm, vocab::rdf,
+};
+use rdf_structural_model as model;
+use rdf_xml_codec::{Config, Error};
+
+const W3C: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/w3c");
+const MF: &str = "http://www.w3.org/2001/sw/DataAccess/tests/test-manifest#";
+const RDFT: &str = "http://www.w3.org/ns/rdftest#";
+
+fn manifest_property(name: &str) -> NamedNode {
+    NamedNode::new(format!("{MF}{name}")).unwrap()
+}
+
+fn unique<'a>(
+    graph: &'a Graph,
+    subject: NamedOrBlankNodeRef<'_>,
+    predicate: NamedNodeRef<'_>,
+) -> TermRef<'a> {
+    let mut values = graph.objects_for_subject_predicate(subject, predicate);
+    let first = values
+        .next()
+        .unwrap_or_else(|| panic!("missing {subject} {predicate}"));
+    assert!(values.next().is_none(), "duplicate {subject} {predicate}");
+    first
+}
+
+fn subject(term: TermRef<'_>) -> NamedOrBlankNodeRef<'_> {
+    match term {
+        TermRef::NamedNode(iri) => iri.into(),
+        TermRef::BlankNode(blank) => blank.into(),
+        _ => panic!("manifest reference must be a resource"),
+    }
+}
+
+fn named(term: TermRef<'_>) -> &str {
+    match term {
+        TermRef::NamedNode(iri) => iri.as_str(),
+        _ => panic!("expected manifest IRI"),
+    }
+}
+
+fn load(directory: &Path, base: &str, iri: &str) -> Vec<u8> {
+    let path = Path::new(
+        iri.strip_prefix(base)
+            .expect("fixture outside manifest base"),
+    );
+    assert!(path.components().all(|c| matches!(c, Component::Normal(_))));
+    let file = directory.join(path);
+    std::fs::read(&file).unwrap_or_else(|error| panic!("read {}: {error}", file.display()))
+}
+
+fn model_iri(iri: &str) -> Iri<String> {
+    Iri::parse_owned(iri.to_owned()).unwrap()
+}
+
+// Production input is streamed. These small fixture graphs are collected only
+// to compare RDF sets up to a consistent renaming of blank nodes.
+async fn actual(xml: &[u8], base: &str) -> Result<Graph, Error<Infallible>> {
+    let cfg = Config::new(
+        model_iri("urn:w3c:scope"),
+        model_iri(base),
+        NonZeroUsize::new(8 * 1024 * 1024).unwrap(),
+    );
+    let mut graph = Graph::new();
+    rdf_xml_codec::read(xml, &cfg, async |triple| {
+        graph.insert(&convert(triple));
+        Ok(())
+    })
+    .await?;
+    Ok(graph)
+}
+
+fn convert(triple: model::Triple) -> Triple {
+    let node = match triple.subject() {
+        model::Subject::Iri(iri) => {
+            NamedOrBlankNode::NamedNode(NamedNode::new(iri.as_str()).unwrap())
+        }
+        model::Subject::BlankNode(id) => {
+            NamedOrBlankNode::BlankNode(BlankNode::new(id.label()).unwrap())
+        }
+        model::Subject::Extension(never) => match *never {},
+    };
+    let predicate = NamedNode::new(triple.predicate().as_str()).unwrap();
+    let object = match triple.object() {
+        model::Term::Iri(iri) => Term::NamedNode(NamedNode::new(iri.as_str()).unwrap()),
+        model::Term::BlankNode(id) => Term::BlankNode(BlankNode::new(id.label()).unwrap()),
+        model::Term::Literal(literal) => Term::Literal(match literal.metadata().facets() {
+            model::LiteralFacets::None => Literal::new_typed_literal(
+                literal.lexical(),
+                NamedNode::new(literal.metadata().datatype().as_str()).unwrap(),
+            ),
+            model::LiteralFacets::Language(language) => {
+                Literal::new_language_tagged_literal(literal.lexical(), language.as_str()).unwrap()
+            }
+            model::LiteralFacets::Directional {
+                language,
+                direction,
+            } => {
+                let direction = match direction {
+                    model::BaseDirection::Ltr => BaseDirection::Ltr,
+                    model::BaseDirection::Rtl => BaseDirection::Rtl,
+                };
+                Literal::new_directional_language_tagged_literal(
+                    literal.lexical(),
+                    language.as_str(),
+                    direction,
+                )
+                .unwrap()
+            }
+        }),
+        model::Term::Triple(term) => Term::Triple(Box::new(convert((**term).clone()))),
+        model::Term::Extension(never) => match *never {},
+    };
+    Triple::new(node, predicate, object)
+}
+
+struct Case<'a> {
+    name: &'a str,
+    action: &'a str,
+    expected: Option<&'a str>,
+}
+
+fn cases(graph: &Graph) -> (&str, Vec<Case<'_>>) {
+    let manifests = graph
+        .subjects_for_predicate_object(
+            rdf::TYPE,
+            NamedNode::new(format!("{MF}Manifest")).unwrap().as_ref(),
+        )
+        .collect::<Vec<_>>();
+    let [manifest] = manifests.as_slice() else {
+        panic!("expected one manifest")
+    };
+    let base = named(unique(
+        graph,
+        *manifest,
+        manifest_property("assumedTestBase").as_ref(),
+    ));
+    let mut cell = unique(graph, *manifest, manifest_property("entries").as_ref());
+    let mut seen = HashSet::new();
+    let mut cases = Vec::new();
+    while cell != TermRef::NamedNode(rdf::NIL) {
+        let list = subject(cell);
+        assert!(seen.insert(list), "list cycle in manifest");
+        let entry = subject(unique(graph, list, rdf::FIRST));
+        let type_name = named(unique(graph, entry, rdf::TYPE));
+        let TermRef::Literal(name) = unique(graph, entry, manifest_property("name").as_ref())
+        else {
+            panic!("invalid fixture name");
+        };
+        let action = named(unique(graph, entry, manifest_property("action").as_ref()));
+        let expected = match type_name.strip_prefix(RDFT) {
+            Some("TestXMLEval") => Some(named(unique(
+                graph,
+                entry,
+                manifest_property("result").as_ref(),
+            ))),
+            Some("TestXMLNegativeSyntax") => None,
+            _ => panic!("unrecognized test class {type_name}"),
+        };
+        cases.push(Case {
+            name: name.value(),
+            action,
+            expected,
+        });
+        cell = unique(graph, list, rdf::REST);
+    }
+    (base, cases)
+}
+
+async fn qualify(revision: &str, expected_count: usize) -> BTreeMap<String, &'static str> {
+    let directory = Path::new(W3C).join(revision);
+    let manifest_base = match revision {
+        "rdf11" => "https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-xml/manifest.ttl",
+        "rdf12" => "https://w3c.github.io/rdf-tests/rdf/rdf12/rdf-xml/eval/manifest.ttl",
+        _ => unreachable!(),
+    };
+    let manifest = oxttl::TurtleParser::new()
+        .with_base_iri(manifest_base)
+        .unwrap()
+        .for_slice(&std::fs::read(directory.join("manifest.ttl")).unwrap())
+        .collect::<Result<Graph, _>>()
+        .unwrap();
+    let (base, cases) = cases(&manifest);
+    assert_eq!(cases.len(), expected_count);
+    let mut results = BTreeMap::new();
+    for case in cases {
+        let xml = load(&directory, base, case.action);
+        let reference = case.expected.map(|iri| {
+            oxttl::NTriplesParser::new()
+                .for_slice(&load(&directory, base, iri))
+                .collect::<Result<Graph, _>>()
+                .unwrap_or_else(|e| panic!("reference {} is invalid: {e}", case.name))
+        });
+        let result = match (actual(&xml, case.action).await, reference) {
+            (Ok(mut actual), Some(mut expected)) => {
+                actual.canonicalize(CanonicalizationAlgorithm::Unstable);
+                expected.canonicalize(CanonicalizationAlgorithm::Unstable);
+                if actual == expected {
+                    "match"
+                } else {
+                    "mismatch"
+                }
+            }
+            (Ok(_), None) => "unexpected-accept",
+            (Err(Error::Unsupported(_)), _) => "unsupported",
+            (Err(Error::Syntax(_) | Error::Xml(_)), Some(_)) => "unexpected-reject",
+            (Err(Error::Syntax(_) | Error::Xml(_)), None) => "expected-reject",
+            (Err(error), _) => panic!(
+                "unexpected infrastructure or resource failure for {}: {error:?}",
+                case.name
+            ),
+        };
+        assert!(
+            results.insert(case.name.to_owned(), result).is_none(),
+            "duplicate case name"
+        );
+    }
+    results
+}
+
+#[tokio::test]
+async fn qualifies_pinned_manifests() {
+    let mut changes = Vec::new();
+    for (revision, count) in [("rdf11", 166), ("rdf12", 31)] {
+        let results = qualify(revision, count).await;
+        let observed: String = results
+            .iter()
+            .map(|(name, status)| format!("{name}\t{status}\n"))
+            .collect();
+        let baseline = std::fs::read_to_string(Path::new(W3C).join(format!("{revision}.tsv")))
+            .expect("missing checked-in qualification snapshot");
+        if observed != baseline {
+            println!("BEGIN {revision}\n{observed}END {revision}");
+            changes.push(revision);
+        }
+    }
+    assert!(changes.is_empty(), "fixture outcomes changed: {changes:?}");
+}
+
+#[tokio::test]
+async fn expands_the_official_container_member_case() {
+    let xml = include_bytes!("w3c/rdf11/rdfms-rdf-names-use/test-031.rdf");
+    let id = "https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-xml/rdfms-rdf-names-use/test-031.rdf";
+    let expected = oxttl::NTriplesParser::new()
+        .for_slice(include_bytes!("w3c/rdf11/rdfms-rdf-names-use/test-031.nt"))
+        .collect::<Result<Graph, _>>()
+        .unwrap();
+    assert_eq!(actual(xml, id).await.unwrap(), expected);
+}

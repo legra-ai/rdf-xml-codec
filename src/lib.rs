@@ -86,7 +86,11 @@ struct Attributes {
 
 enum Frame {
     Root(Context),
-    Node(Context, Subject),
+    Node {
+        context: Context,
+        subject: Subject,
+        members: usize,
+    },
     Property(Box<Property>),
 }
 
@@ -148,7 +152,7 @@ where
                 let (namespace, local) = resolver.resolve_element(element.name());
                 let (namespace, local) = expanded(namespace, local.as_ref())?;
                 let attrs = attributes(resolver, &element)?;
-                match frames.last() {
+                match frames.last_mut() {
                     None if !root_found && namespace == RDF && local == "RDF" => {
                         if attrs.about.is_some()
                             || attrs.node_id.is_some()
@@ -192,16 +196,24 @@ where
                             );
                             sink(triple).await.map_err(Error::Sink)?;
                         }
-                        frames.push(Frame::Node(context, subject));
+                        frames.push(Frame::Node {
+                            context,
+                            subject,
+                            members: 0,
+                        });
                     }
-                    Some(Frame::Node(context, subject)) => {
+                    Some(Frame::Node {
+                        context,
+                        subject,
+                        members,
+                    }) => {
                         if attrs.about.is_some() {
                             return Err(Error::Unsupported("property rdf:about"));
                         }
                         if namespace == RDF
                             && matches!(
                                 local,
-                                "li" | "RDF"
+                                "RDF"
                                     | "Description"
                                     | "ID"
                                     | "about"
@@ -235,9 +247,18 @@ where
                         if object.is_some() && datatype.is_some() {
                             return Err(Error::Syntax("literal datatype on resource property"));
                         }
+                        let predicate = if (namespace, local) == (RDF, "li") {
+                            // Every list item consumes document bytes. The input
+                            // budget bounds the number of increments by usize::MAX.
+                            *members += 1;
+                            iri(format!("{RDF}_{members}"))?
+                        } else {
+                            iri(format!("{namespace}{local}"))?
+                        };
+                        let subject = subject.clone();
                         frames.push(Frame::Property(Box::new(Property {
-                            subject: subject.clone(),
-                            predicate: iri(format!("{namespace}{local}"))?,
+                            subject,
+                            predicate,
                             language: context.language,
                             datatype,
                             object,

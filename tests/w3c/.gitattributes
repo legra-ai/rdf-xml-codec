@@ -1,0 +1,3 @@
+# Some official tests exercise CRLF in their XML input.
+rdf11/** -text
+rdf12/** -text
