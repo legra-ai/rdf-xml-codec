@@ -233,3 +233,64 @@ async fn rejects_a_second_document_element() {
     assert!(matches!(result, Err(Error::Syntax(_))));
     assert_eq!(accepted, 1);
 }
+
+#[tokio::test]
+async fn a_resource_property_matches_its_nested_node_and_inherits_context() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:">
+      <r:Description r:about="urn:parent">
+        <e:child xml:base="children/" xml:lang="en">
+          <e:Child r:about="one"><e:name>Name</e:name></e:Child>
+        </e:child>
+        <e:child><r:Description r:nodeID="two"/></e:child>
+        <e:same r:nodeID="two"/>
+      </r:Description>
+    </r:RDF>"#;
+    let mut triples = Vec::new();
+    read(xml.as_slice(), &config(4096), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 5);
+    let child = Iri::parse_owned("https://example.org/a/children/one".into()).unwrap();
+    assert_eq!(triples[0].subject(), &Subject::Iri(child.clone()));
+    assert_eq!(triples[1].subject(), &Subject::Iri(child.clone()));
+    let language = rdf_structural_model::LanguageTag::try_new("en".to_owned()).unwrap();
+    assert_eq!(
+        triples[1].object(),
+        &Term::Literal(rdf_structural_model::Literal::language_tagged(
+            "Name", language
+        )),
+    );
+    assert_eq!(triples[2].predicate().as_str(), "urn:ex:child");
+    assert_eq!(triples[2].object(), &Term::Iri(child));
+    assert!(matches!(triples[3].object(), Term::BlankNode(_)));
+    assert_eq!(triples[3].object(), triples[4].object());
+}
+
+#[tokio::test]
+async fn malformed_nested_properties_and_over_budget_frames_stop_the_reader() {
+    let input = br#"<e:Parent xmlns:e="urn:ex:"><e:p><e:Child/><e:Child/></e:p></e:Parent>"#;
+    let sink = async |_: Triple| Ok::<_, Infallible>(());
+    assert!(matches!(
+        read(input.as_slice(), &config(4096), sink).await,
+        Err(Error::Syntax(
+            "multiple objects or datatype on nested property"
+        ))
+    ));
+    let bounded = config(4096).with_max_depth(NonZeroUsize::new(2).unwrap());
+    assert!(matches!(
+        read(input.as_slice(), &bounded, sink).await,
+        Err(Error::DepthLimit { limit: 2 })
+    ));
+    for input in [
+        br#"<e:Parent xmlns:e="urn:ex:"><e:p>text<e:Child/></e:p></e:Parent>"#.as_slice(),
+        br#"<e:Parent xmlns:e="urn:ex:"><e:p><e:Child/>text</e:p></e:Parent>"#.as_slice(),
+    ] {
+        assert!(matches!(
+            read(input, &config(4096), sink).await,
+            Err(Error::Syntax("text around nested resource"))
+        ));
+    }
+}

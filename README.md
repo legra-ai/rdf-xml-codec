@@ -5,15 +5,16 @@ Streaming Rust reader and writer for a subset of RDF/XML.
 The first reader emits shared `rdf-structural-model` triples from a Tokio
 `AsyncRead`. It awaits the consumer with at most 8 KiB of input read-ahead
 and requires a document byte budget. Separate configurable XML event and
-decoded literal limits default to 128 KiB and 1 MiB. The reader supports UTF-8 XML 1.0
+decoded literal limits default to 128 KiB and 1 MiB. The configurable XML
+element depth limit defaults to 64. The reader supports UTF-8 XML 1.0
 documents with an `rdf:RDF` wrapper or one standalone node. It
 supports identified and anonymous nodes, typed nodes,
 `rdf:resource` and `rdf:nodeID` objects, lexical literals, and inherited
-`xml:base` and `xml:lang`.
+`xml:base` and `xml:lang`. A resource property may contain one nested
+node element with the same supported node syntax.
 
-Nested node elements, reification, collection
-syntax, property attributes, XML literals, non-ASCII XML names, and RDF 1.2
-extensions remain outside this first slice. Unsupported constructs return an
+Reification, collection syntax, property attributes, XML literals, non-ASCII
+XML names, and RDF 1.2 extensions remain outside the current reader. Unsupported constructs return an
 error. Use a distinct blank-node scope for each document. If parsing or the
 consumer fails, triples already accepted by the
 consumer remain accepted. Use a transactional consumer for atomic ingestion.

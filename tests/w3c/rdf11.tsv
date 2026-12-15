@@ -11,7 +11,7 @@ rdf-containers-syntax-vs-schema-test002	match
 rdf-containers-syntax-vs-schema-test003	match
 rdf-containers-syntax-vs-schema-test004	unsupported
 rdf-containers-syntax-vs-schema-test006	unsupported
-rdf-containers-syntax-vs-schema-test007	unsupported
+rdf-containers-syntax-vs-schema-test007	match
 rdf-containers-syntax-vs-schema-test008	match
 rdf-element-not-mandatory-test001	match
 rdf-node-element-test001	match
@@ -138,7 +138,7 @@ rdfms-syntax-incomplete-error004	unsupported
 rdfms-syntax-incomplete-error005	expected-reject
 rdfms-syntax-incomplete-error006	expected-reject
 rdfms-syntax-incomplete-test001	match
-rdfms-syntax-incomplete-test002	unsupported
+rdfms-syntax-incomplete-test002	match
 rdfms-syntax-incomplete-test003	unsupported
 rdfms-syntax-incomplete-test004	unsupported
 rdfms-uri-substructure-test001	match

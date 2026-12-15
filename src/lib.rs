@@ -23,6 +23,7 @@ pub struct Config {
     max_bytes: NonZeroUsize,
     max_event_bytes: usize,
     max_literal_bytes: usize,
+    max_depth: usize,
 }
 
 impl Config {
@@ -33,6 +34,7 @@ impl Config {
             max_bytes,
             max_event_bytes: 128 * 1024,
             max_literal_bytes: 1024 * 1024,
+            max_depth: 64,
         }
     }
     /// Set the per-event input budget and the decoded literal byte budget.
@@ -43,6 +45,12 @@ impl Config {
     ) -> Self {
         self.max_event_bytes = max_event_bytes.get();
         self.max_literal_bytes = max_literal_bytes.get();
+        self
+    }
+
+    /// Set the maximum number of open XML elements in the parser.
+    pub const fn with_max_depth(mut self, max_depth: NonZeroUsize) -> Self {
+        self.max_depth = max_depth.get();
         self
     }
 }
@@ -60,6 +68,8 @@ pub enum Error<E> {
     EventLimit { limit: usize },
     #[error("RDF/XML lexical literal exceeds the {limit}-byte budget")]
     LiteralLimit { limit: usize },
+    #[error("RDF/XML input exceeds the {limit}-element nesting budget")]
+    DepthLimit { limit: usize },
     #[error("unsupported RDF/XML construct: {0}")]
     Unsupported(&'static str),
     #[error("invalid RDF/XML: {0}")]
@@ -97,18 +107,19 @@ enum Frame {
 struct Property {
     subject: Subject,
     predicate: Iri<String>,
-    language: Option<LanguageTag>,
+    context: Context,
     datatype: Option<Iri<String>>,
     object: Option<Term>,
     text: String,
+    nested_node: bool,
 }
 
 /// Read UTF-8 XML 1.0 RDF/XML and await the consumer for each triple.
 ///
 /// The input budget includes all XML bytes. The tokenizer and decoded literal
 /// each have separate budgets, defaulting to 128 KiB and 1 MiB respectively.
-/// The supported element stack has at most three frames. The source may read
-/// ahead by one 8 KiB buffer.
+/// The element stack is bounded by the configured depth, defaulting to 64.
+/// The source may read ahead by one 8 KiB buffer.
 ///
 /// Dropping the future stops parsing. Previously accepted triples remain in
 /// the caller's sink. Use a transactional sink if all-or-nothing is required.
@@ -149,6 +160,11 @@ where
         })?;
         match event {
             Event::Start(element) => {
+                if frames.len() == config.max_depth {
+                    return Err(Error::DepthLimit {
+                        limit: config.max_depth,
+                    });
+                }
                 let resolver = reader.resolver();
                 let (namespace, local) = resolver.resolve_element(element.name());
                 let (namespace, local) = expanded(namespace, local.as_ref())?;
@@ -175,9 +191,21 @@ where
                         frames.push(Frame::Root(context));
                         root_found = true;
                     }
-                    None | Some(Frame::Root(_)) => {
-                        let inherited = match frames.last() {
+                    None | Some(Frame::Root(_) | Frame::Property(_)) => {
+                        let inherited = match frames.last_mut() {
                             Some(Frame::Root(context)) => context.clone(),
+                            Some(Frame::Property(property)) => {
+                                if property.object.is_some() || property.datatype.is_some() {
+                                    return Err(Error::Syntax(
+                                        "multiple objects or datatype on nested property",
+                                    ));
+                                }
+                                if !xml_whitespace(&property.text) {
+                                    return Err(Error::Syntax("text around nested resource"));
+                                }
+                                property.text.clear();
+                                property.context.clone()
+                            }
                             _ => Context {
                                 base: config.base.clone(),
                                 language: None,
@@ -215,6 +243,14 @@ where
                                 Term::Iri(iri(format!("{namespace}{local}"))?),
                             );
                             sink(triple).await.map_err(Error::Sink)?;
+                        }
+                        if let Some(Frame::Property(property)) = frames.last_mut() {
+                            property.nested_node = true;
+                            property.object = Some(match &subject {
+                                Subject::Iri(iri) => Term::Iri(iri.clone()),
+                                Subject::BlankNode(blank) => Term::BlankNode(blank.clone()),
+                                Subject::Extension(never) => match *never {},
+                            });
                         }
                         frames.push(Frame::Node {
                             context,
@@ -280,20 +316,18 @@ where
                         frames.push(Frame::Property(Box::new(Property {
                             subject,
                             predicate,
-                            language: context.language,
+                            context,
                             datatype,
                             object,
                             text: String::new(),
+                            nested_node: false,
                         })));
-                    }
-                    Some(Frame::Property(_)) => {
-                        return Err(Error::Unsupported("nested property content"));
                     }
                 }
             }
             Event::End(_) => {
                 if let Some(Frame::Property(p)) = frames.pop() {
-                    let object = match (p.object, p.datatype, p.language) {
+                    let object = match (p.object, p.datatype, p.context.language) {
                         (Some(object), _, _) if p.text.is_empty() => object,
                         (Some(_), _, _) => return Err(Error::Syntax("text in resource property")),
                         (None, Some(datatype), _) => Term::Literal(
@@ -487,6 +521,13 @@ fn resolve<E>(text: &str, base: &Iri<String>) -> Result<Iri<String>, Error<E>> {
 fn append<E>(frames: &mut [Frame], text: &str, limit: usize) -> Result<(), Error<E>> {
     check_text(text)?;
     match frames.last_mut() {
+        Some(Frame::Property(p)) if p.nested_node => {
+            if xml_whitespace(text) {
+                Ok(())
+            } else {
+                Err(Error::Syntax("text around nested resource"))
+            }
+        }
         Some(Frame::Property(p)) => {
             if text.len() > limit - p.text.len() {
                 return Err(Error::LiteralLimit { limit });
@@ -494,14 +535,14 @@ fn append<E>(frames: &mut [Frame], text: &str, limit: usize) -> Result<(), Error
             p.text.push_str(text);
             Ok(())
         }
-        _ if text
-            .bytes()
-            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n')) =>
-        {
-            Ok(())
-        }
+        _ if xml_whitespace(text) => Ok(()),
         _ => Err(Error::Syntax("unexpected text outside a property")),
     }
+}
+
+fn xml_whitespace(text: &str) -> bool {
+    text.bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 fn check_text<E>(text: &str) -> Result<&str, Error<E>> {
