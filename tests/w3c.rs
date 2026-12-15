@@ -288,3 +288,19 @@ async fn projects_reserved_xml_attributes_out_of_rdf_events() {
         .unwrap();
     assert_eq!(actual(xml, id).await.unwrap(), expected);
 }
+
+#[tokio::test]
+async fn accepts_the_official_anonymous_container_case() {
+    let xml = include_bytes!("w3c/rdf11/rdf-containers-syntax-vs-schema/test001.rdf");
+    let id = "https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-xml/rdf-containers-syntax-vs-schema/test001.rdf";
+    let mut expected = oxttl::NTriplesParser::new()
+        .for_slice(include_bytes!(
+            "w3c/rdf11/rdf-containers-syntax-vs-schema/test001.nt"
+        ))
+        .collect::<Result<Graph, _>>()
+        .unwrap();
+    let mut graph = actual(xml, id).await.unwrap();
+    graph.canonicalize(CanonicalizationAlgorithm::Unstable);
+    expected.canonicalize(CanonicalizationAlgorithm::Unstable);
+    assert_eq!(graph, expected);
+}

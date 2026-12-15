@@ -234,8 +234,24 @@ where
                             }
                         };
                         if (namespace, local) != (RDF, "Description") {
-                            if namespace == RDF {
-                                return Err(Error::Unsupported("RDF vocabulary node name"));
+                            if namespace == RDF
+                                && matches!(
+                                    local,
+                                    "RDF"
+                                        | "ID"
+                                        | "about"
+                                        | "parseType"
+                                        | "resource"
+                                        | "nodeID"
+                                        | "datatype"
+                                        | "version"
+                                        | "li"
+                                        | "aboutEach"
+                                        | "aboutEachPrefix"
+                                        | "bagID"
+                                )
+                            {
+                                return Err(Error::Syntax("reserved RDF node name"));
                             }
                             let triple = Triple::new(
                                 subject.clone(),

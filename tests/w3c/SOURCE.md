@@ -15,11 +15,12 @@ an unknown manifest entry is silently skipped.
 
 The checked-in TSVs record this implementation's exact outcomes. Review
 any changed row when extending the implementation. Dedicated regressions also compare the official container member, standalone
-node document, and reserved XML attribute cases against their expected graphs.
+node document, reserved XML attribute, and anonymous RDF container cases
+against their expected graphs.
 
 | Suite | Entries | Graph matches | Expected rejections | Unsupported | Unexpected rejections |
 | -- | --: | --: | --: | --: | --: |
-| RDF 1.1 | 166 | 54 | 2 | 109 | 1 |
+| RDF 1.1 | 166 | 77 | 13 | 75 | 1 |
 | RDF 1.2 additions | 31 | 0 | 0 | 31 | 0 |
 
 There are no graph mismatches or unexpected acceptances at this baseline.
