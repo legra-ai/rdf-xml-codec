@@ -22,7 +22,10 @@ map and reports unsupported RDF terms or predicate names before emitting the
 fragment. Cancellation or an I/O error stops the writer because the sink may
 already contain partial XML.
 
-Official conformance suite qualification remains ahead.
+The reader expands `rdf:li` to numbered RDF container predicates with a
+counter scoped to the containing node. The [W3C qualification inventory](tests/w3c/SOURCE.md)
+records 197 executed manifest entries across RDF 1.1 and the RDF 1.2 additions,
+including the currently unsupported cases and unexpected rejections.
 
 ## Standards and conformance targets
 

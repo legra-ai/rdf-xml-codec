@@ -179,3 +179,25 @@ async fn limits_literal_accumulation_across_small_events() {
         Err(Error::LiteralLimit { limit: 2 })
     ));
 }
+
+#[tokio::test]
+async fn membership_ordinals_restart_per_node_and_ignore_explicit_predicates() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <r:Description r:about="urn:x">
+            <r:li>first</r:li><r:_9>explicit</r:_9><r:li>second</r:li>
+        </r:Description>
+        <r:Description r:about="urn:y"><r:li>new first</r:li></r:Description>
+    </r:RDF>"#;
+    let mut predicates = Vec::new();
+    read(xml.as_slice(), &config(xml.len()), async |triple| {
+        predicates.push(triple.predicate().as_str().to_owned());
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        predicates,
+        ["_1", "_9", "_2", "_1"]
+            .map(|local| format!("http://www.w3.org/1999/02/22-rdf-syntax-ns#{local}"))
+    );
+}
