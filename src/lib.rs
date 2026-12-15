@@ -94,6 +94,7 @@ struct Attributes {
     node_id: Option<String>,
     resource: Option<String>,
     datatype: Option<String>,
+    parse_type: Option<String>,
     properties: BTreeMap<String, String>,
 }
 
@@ -182,6 +183,7 @@ where
                             || attrs.node_id.is_some()
                             || attrs.resource.is_some()
                             || attrs.datatype.is_some()
+                            || attrs.parse_type.is_some()
                             || !attrs.properties.is_empty()
                         {
                             return Err(Error::Unsupported("RDF root attributes"));
@@ -217,7 +219,10 @@ where
                             },
                         };
                         let context = apply_context(inherited, &attrs)?;
-                        if attrs.resource.is_some() || attrs.datatype.is_some() {
+                        if attrs.resource.is_some()
+                            || attrs.datatype.is_some()
+                            || attrs.parse_type.is_some()
+                        {
                             return Err(Error::Unsupported("node property attributes"));
                         }
                         let subject = match (attrs.about.as_deref(), attrs.node_id.as_deref()) {
@@ -307,30 +312,6 @@ where
                             return Err(Error::Unsupported("reserved RDF property name"));
                         }
                         let context = apply_context(context.clone(), &attrs)?;
-                        let object = match (attrs.resource.as_deref(), attrs.node_id.as_deref()) {
-                            (Some(reference), None) => {
-                                Some(Term::Iri(resolve(reference, &context.base)?))
-                            }
-                            (None, Some(id)) => Some(Term::BlankNode(blank(config, id)?)),
-                            (None, None) if !attrs.properties.is_empty() => {
-                                Some(Term::BlankNode(fresh_blank(config, &mut anonymous_nodes)?))
-                            }
-                            (None, None) => None,
-                            (Some(_), Some(_)) => {
-                                return Err(Error::Syntax("conflicting property objects"));
-                            }
-                        };
-                        let datatype = attrs
-                            .datatype
-                            .as_deref()
-                            .map(|value| resolve(value, &context.base))
-                            .transpose()?;
-                        if !attrs.properties.is_empty() && datatype.is_some() {
-                            return Err(Error::Unsupported("datatype with property attributes"));
-                        }
-                        if object.is_some() && datatype.is_some() {
-                            return Err(Error::Syntax("literal datatype on resource property"));
-                        }
                         let predicate = if (namespace, local) == (RDF, "li") {
                             // Every list item consumes document bytes. The input
                             // budget bounds the number of increments by usize::MAX.
@@ -339,17 +320,72 @@ where
                         } else {
                             iri(format!("{namespace}{local}"))?
                         };
-                        let subject = subject.clone();
-                        frames.push(Frame::Property(Box::new(Property {
-                            subject,
-                            predicate,
-                            context,
-                            datatype,
-                            object,
-                            text: String::new(),
-                            nested_node: false,
-                            attributes: attrs.properties,
-                        })));
+                        if let Some(parse_type) = attrs.parse_type.as_deref() {
+                            if parse_type != "Resource" {
+                                return Err(Error::Unsupported("rdf:parseType value"));
+                            }
+                            if attrs.resource.is_some()
+                                || attrs.node_id.is_some()
+                                || attrs.datatype.is_some()
+                                || !attrs.properties.is_empty()
+                            {
+                                return Err(Error::Syntax(
+                                    "conflicting attributes on parseType Resource",
+                                ));
+                            }
+                            let resource = fresh_blank(config, &mut anonymous_nodes)?;
+                            sink(Triple::new(
+                                subject.clone(),
+                                predicate,
+                                Term::BlankNode(resource.clone()),
+                            ))
+                            .await
+                            .map_err(Error::Sink)?;
+                            frames.push(Frame::Node {
+                                context,
+                                subject: Subject::BlankNode(resource),
+                                members: 0,
+                            });
+                        } else {
+                            let object = match (attrs.resource.as_deref(), attrs.node_id.as_deref())
+                            {
+                                (Some(reference), None) => {
+                                    Some(Term::Iri(resolve(reference, &context.base)?))
+                                }
+                                (None, Some(id)) => Some(Term::BlankNode(blank(config, id)?)),
+                                (None, None) if !attrs.properties.is_empty() => Some(
+                                    Term::BlankNode(fresh_blank(config, &mut anonymous_nodes)?),
+                                ),
+                                (None, None) => None,
+                                (Some(_), Some(_)) => {
+                                    return Err(Error::Syntax("conflicting property objects"));
+                                }
+                            };
+                            let datatype = attrs
+                                .datatype
+                                .as_deref()
+                                .map(|value| resolve(value, &context.base))
+                                .transpose()?;
+                            if !attrs.properties.is_empty() && datatype.is_some() {
+                                return Err(Error::Unsupported(
+                                    "datatype with property attributes",
+                                ));
+                            }
+                            if object.is_some() && datatype.is_some() {
+                                return Err(Error::Syntax("literal datatype on resource property"));
+                            }
+                            let subject = subject.clone();
+                            frames.push(Frame::Property(Box::new(Property {
+                                subject,
+                                predicate,
+                                context,
+                                datatype,
+                                object,
+                                text: String::new(),
+                                nested_node: false,
+                                attributes: attrs.properties,
+                            })));
+                        }
                     }
                 }
             }
@@ -534,12 +570,13 @@ fn attributes<E>(
                     (RDF, "nodeID") => &mut result.node_id,
                     (RDF, "resource") => &mut result.resource,
                     (RDF, "datatype") => &mut result.datatype,
+                    (RDF, "parseType") => &mut result.parse_type,
                     (RDF, "annotation" | "annotationNodeID") => {
                         return Err(Error::Unsupported("RDF 1.2 annotation attributes"));
                     }
                     (
                         RDF,
-                        "RDF" | "Description" | "ID" | "li" | "parseType" | "version" | "aboutEach"
+                        "RDF" | "Description" | "ID" | "li" | "version" | "aboutEach"
                         | "aboutEachPrefix" | "bagID",
                     ) => {
                         return Err(Error::Unsupported("reserved RDF attribute"));

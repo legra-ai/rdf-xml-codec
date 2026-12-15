@@ -20,7 +20,7 @@ against their expected graphs.
 
 | Suite | Entries | Graph matches | Expected rejections | Unsupported | Unexpected rejections |
 | -- | --: | --: | --: | --: | --: |
-| RDF 1.1 | 166 | 96 | 13 | 56 | 1 |
+| RDF 1.1 | 166 | 99 | 13 | 53 | 1 |
 | RDF 1.2 additions | 31 | 0 | 0 | 31 | 0 |
 
 There are no graph mismatches or unexpected acceptances at this baseline.
