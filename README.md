@@ -18,9 +18,11 @@ produce IRIs resolved against the active XML base. On an empty property
 element, property attributes describe its resource object, which may be
 identified by an IRI or blank-node label or allocated by the reader.
 A property with `rdf:parseType="Resource"` allocates a blank node and
-uses it as the subject of the contained properties.
+uses it as the subject of the contained properties. With
+`rdf:parseType="Collection"`, the reader emits lists in node order and
+retains one tail cell per open list.
 
-Reification, collection syntax, XML literals, non-ASCII
+Reification, XML literals, non-ASCII
 XML names, and RDF 1.2 extensions remain outside the current reader. Unsupported constructs return an
 error. Use a distinct blank-node scope for each document. If parsing or the
 consumer fails, triples already accepted by the

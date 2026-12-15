@@ -51,7 +51,7 @@ async fn reads_typed_nodes_scoped_blanks_and_literals() {
 #[tokio::test]
 async fn refuses_unsupported_properties_and_bounds_document_bytes() {
     let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:">
-       <r:Description r:about="urn:x"><e:p r:parseType="Collection"/></r:Description>
+       <r:Description r:about="urn:x"><e:p r:parseType="Literal"/></r:Description>
     </r:RDF>"#;
     let sink = async |_triple: Triple| Ok::<_, Infallible>(());
     assert!(matches!(
@@ -511,4 +511,109 @@ async fn parse_type_resource_refuses_conflicting_attributes_before_output() {
             "conflicting attributes on parseType Resource"
         ))
     ));
+}
+
+#[tokio::test]
+async fn parse_type_collection_links_ordered_members_and_empty_lists() {
+    let xml = br#"<r:Description xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:" r:about="urn:root">
+      <e:list xml:base="items/" r:parseType="Collection">
+        <r:Description r:about="one"/>
+        <r:Description r:nodeID="two"/>
+      </e:list>
+      <e:empty r:parseType="Collection"/>
+      <e:ref r:nodeID="two"/>
+    </r:Description>"#;
+    let mut triples = Vec::new();
+    read(xml.as_slice(), &config(4096), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 7);
+    let root = Subject::Iri(Iri::parse_owned("urn:root".into()).unwrap());
+    let link = triples
+        .iter()
+        .find(|t| t.predicate().as_str() == "urn:ex:list")
+        .unwrap();
+    assert_eq!(link.subject(), &root);
+    let Term::BlankNode(head) = link.object() else {
+        panic!("expected list head")
+    };
+    let first = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
+    let rest = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
+    let edge = |node: &rdf_structural_model::BlankNodeId, predicate| {
+        triples
+            .iter()
+            .find(|t| {
+                t.subject() == &Subject::BlankNode(node.clone())
+                    && t.predicate().as_str() == predicate
+            })
+            .unwrap()
+            .object()
+    };
+    assert_eq!(
+        edge(head, first),
+        &Term::Iri(Iri::parse_owned("https://example.org/a/items/one".into()).unwrap())
+    );
+    let Term::BlankNode(tail) = edge(head, rest) else {
+        panic!("expected another list cell")
+    };
+    assert_ne!(tail, head);
+    let explicit = triples
+        .iter()
+        .find(|t| t.predicate().as_str() == "urn:ex:ref")
+        .unwrap()
+        .object();
+    assert_eq!(edge(tail, first), explicit);
+    let nil = Term::Iri(
+        Iri::parse_owned("http://www.w3.org/1999/02/22-rdf-syntax-ns#nil".into()).unwrap(),
+    );
+    assert_eq!(edge(tail, rest), &nil);
+    let empty = triples
+        .iter()
+        .find(|t| t.predicate().as_str() == "urn:ex:empty")
+        .unwrap();
+    assert_eq!(empty.subject(), &root);
+    assert_eq!(empty.object(), &nil);
+}
+
+#[tokio::test]
+async fn parse_type_collection_rejects_non_node_content_before_emitting() {
+    let xml =
+        br#"<r:Description xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:">
+        <e:items r:parseType="Collection">text</e:items>
+    </r:Description>"#;
+    let result = read(xml.as_slice(), &config(4096), async |_| {
+        Err("unexpected triple")
+    })
+    .await;
+    assert!(matches!(result, Err(Error::Syntax(_))));
+}
+
+#[tokio::test]
+async fn parse_type_collection_delivers_its_head_before_the_source_closes() {
+    use std::cell::Cell;
+    use std::future::{Future, pending};
+    use std::pin::pin;
+    use std::task::Poll;
+    use tokio::io::{AsyncWriteExt, duplex};
+
+    let (mut writer, reader) = duplex(1024);
+    writer.write_all(br#"<r:Description xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:" r:about="urn:root">
+        <e:items r:parseType="Collection"><r:Description r:about="urn:first"/>"#).await.unwrap();
+    let saw_head = Cell::new(false);
+    let options = config(4096);
+    let mut future = pin!(read(reader, &options, async |triple| {
+        assert_eq!(triple.predicate().as_str(), "urn:ex:items");
+        assert!(matches!(triple.object(), Term::BlankNode(_)));
+        saw_head.set(true);
+        pending::<Result<(), Infallible>>().await
+    }));
+    std::future::poll_fn(|cx| {
+        assert!(future.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    assert!(saw_head.get());
 }

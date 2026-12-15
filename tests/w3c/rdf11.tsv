@@ -129,7 +129,7 @@ rdfms-rdf-names-use-warn-002	match
 rdfms-rdf-names-use-warn-003	match
 rdfms-reification-required-test001	match
 rdfms-reification-required-test002	unsupported
-rdfms-seq-representation-test001	unsupported
+rdfms-seq-representation-test001	match
 rdfms-seq-representation-test002	unsupported
 rdfms-syntax-incomplete-error001	unsupported
 rdfms-syntax-incomplete-error002	unsupported

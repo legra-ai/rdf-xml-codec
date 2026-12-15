@@ -11,6 +11,9 @@ use rdf_structural_model::{BlankNodeId, LanguageTag, Literal, Subject, Term, Tri
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
+const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
+const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 const READ_AHEAD_BYTES: usize = 8192;
@@ -106,6 +109,7 @@ enum Frame {
         members: usize,
     },
     Property(Box<Property>),
+    Collection(Box<Collection>),
 }
 
 struct Property {
@@ -117,6 +121,23 @@ struct Property {
     text: String,
     nested_node: bool,
     attributes: BTreeMap<String, String>,
+}
+
+struct Collection {
+    subject: Subject,
+    predicate: Iri<String>,
+    context: Context,
+    tail: Option<BlankNodeId>,
+}
+
+impl Collection {
+    fn link<E>(&self, next: Term) -> Result<Triple, Error<E>> {
+        let (subject, predicate) = match &self.tail {
+            Some(tail) => (Subject::BlankNode(tail.clone()), iri(RDF_REST.to_owned())?),
+            None => (self.subject.clone(), self.predicate.clone()),
+        };
+        Ok(Triple::new(subject, predicate, next))
+    }
 }
 
 /// Read UTF-8 XML 1.0 RDF/XML and await the consumer for each triple.
@@ -198,9 +219,10 @@ where
                         frames.push(Frame::Root(context));
                         root_found = true;
                     }
-                    None | Some(Frame::Root(_) | Frame::Property(_)) => {
+                    None | Some(Frame::Root(_) | Frame::Property(_) | Frame::Collection(_)) => {
                         let inherited = match frames.last_mut() {
                             Some(Frame::Root(context)) => context.clone(),
+                            Some(Frame::Collection(collection)) => collection.context.clone(),
                             Some(Frame::Property(property)) => {
                                 if property.object.is_some() || property.datatype.is_some() {
                                     return Err(Error::Syntax(
@@ -270,13 +292,27 @@ where
                             &mut sink,
                         )
                         .await?;
-                        if let Some(Frame::Property(property)) = frames.last_mut() {
-                            property.nested_node = true;
-                            property.object = Some(match &subject {
-                                Subject::Iri(iri) => Term::Iri(iri.clone()),
-                                Subject::BlankNode(blank) => Term::BlankNode(blank.clone()),
-                                Subject::Extension(never) => match *never {},
-                            });
+                        match frames.last_mut() {
+                            Some(Frame::Property(property)) => {
+                                property.nested_node = true;
+                                property.object = Some(subject_term(&subject));
+                            }
+                            Some(Frame::Collection(collection)) => {
+                                // Only the latest cell survives between items.
+                                let cell = fresh_blank(config, &mut anonymous_nodes)?;
+                                sink(collection.link(Term::BlankNode(cell.clone()))?)
+                                    .await
+                                    .map_err(Error::Sink)?;
+                                sink(Triple::new(
+                                    Subject::BlankNode(cell.clone()),
+                                    iri(RDF_FIRST.to_owned())?,
+                                    subject_term(&subject),
+                                ))
+                                .await
+                                .map_err(Error::Sink)?;
+                                collection.tail = Some(cell);
+                            }
+                            _ => {}
                         }
                         frames.push(Frame::Node {
                             context,
@@ -321,7 +357,7 @@ where
                             iri(format!("{namespace}{local}"))?
                         };
                         if let Some(parse_type) = attrs.parse_type.as_deref() {
-                            if parse_type != "Resource" {
+                            if !matches!(parse_type, "Resource" | "Collection") {
                                 return Err(Error::Unsupported("rdf:parseType value"));
                             }
                             if attrs.resource.is_some()
@@ -329,23 +365,36 @@ where
                                 || attrs.datatype.is_some()
                                 || !attrs.properties.is_empty()
                             {
-                                return Err(Error::Syntax(
-                                    "conflicting attributes on parseType Resource",
-                                ));
+                                let reason = if parse_type == "Resource" {
+                                    "conflicting attributes on parseType Resource"
+                                } else {
+                                    "conflicting attributes on parseType Collection"
+                                };
+                                return Err(Error::Syntax(reason));
                             }
-                            let resource = fresh_blank(config, &mut anonymous_nodes)?;
-                            sink(Triple::new(
-                                subject.clone(),
-                                predicate,
-                                Term::BlankNode(resource.clone()),
-                            ))
-                            .await
-                            .map_err(Error::Sink)?;
-                            frames.push(Frame::Node {
-                                context,
-                                subject: Subject::BlankNode(resource),
-                                members: 0,
-                            });
+                            if parse_type == "Collection" {
+                                let subject = subject.clone();
+                                frames.push(Frame::Collection(Box::new(Collection {
+                                    subject,
+                                    predicate,
+                                    context,
+                                    tail: None,
+                                })));
+                            } else {
+                                let resource = fresh_blank(config, &mut anonymous_nodes)?;
+                                sink(Triple::new(
+                                    subject.clone(),
+                                    predicate,
+                                    Term::BlankNode(resource.clone()),
+                                ))
+                                .await
+                                .map_err(Error::Sink)?;
+                                frames.push(Frame::Node {
+                                    context,
+                                    subject: Subject::BlankNode(resource),
+                                    members: 0,
+                                });
+                            }
                         } else {
                             let object = match (attrs.resource.as_deref(), attrs.node_id.as_deref())
                             {
@@ -389,8 +438,13 @@ where
                     }
                 }
             }
-            Event::End(_) => {
-                if let Some(Frame::Property(p)) = frames.pop() {
+            Event::End(_) => match frames.pop() {
+                Some(Frame::Collection(collection)) => {
+                    sink(collection.link(Term::Iri(iri(RDF_NIL.to_owned())?))?)
+                        .await
+                        .map_err(Error::Sink)?;
+                }
+                Some(Frame::Property(p)) => {
                     let object = match (p.object, p.datatype, &p.context.language) {
                         (Some(object), _, _) if p.text.is_empty() => object,
                         (Some(_), _, _) => return Err(Error::Syntax("text in resource property")),
@@ -426,7 +480,8 @@ where
                         .await
                         .map_err(Error::Sink)?;
                 }
-            }
+                _ => {}
+            },
             Event::Text(value) => {
                 check_text(value.as_ref())?;
                 append(
@@ -491,6 +546,14 @@ where
             Event::Eof => return Err(Error::Syntax("missing or incomplete RDF root")),
         }
         buffer.clear();
+    }
+}
+
+fn subject_term(subject: &Subject) -> Term {
+    match subject {
+        Subject::Iri(iri) => Term::Iri(iri.clone()),
+        Subject::BlankNode(blank) => Term::BlankNode(blank.clone()),
+        Subject::Extension(never) => match *never {},
     }
 }
 
