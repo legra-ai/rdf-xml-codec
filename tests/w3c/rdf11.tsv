@@ -1,7 +1,7 @@
 amp-in-url-test001	match
 datatypes-test001	match
 datatypes-test002	match
-rdf-charmod-literals-test001	unsupported
+rdf-charmod-literals-test001	match
 rdf-charmod-uris-test001	match
 rdf-charmod-uris-test002	match
 rdf-containers-syntax-vs-schema-error001	unsupported
@@ -45,9 +45,9 @@ rdfms-empty-property-elements-test008	match
 rdfms-empty-property-elements-test010	unsupported
 rdfms-empty-property-elements-test011	unsupported
 rdfms-empty-property-elements-test012	unsupported
-rdfms-empty-property-elements-test013	unsupported
-rdfms-empty-property-elements-test014	unsupported
-rdfms-empty-property-elements-test015	unsupported
+rdfms-empty-property-elements-test013	match
+rdfms-empty-property-elements-test014	match
+rdfms-empty-property-elements-test015	match
 rdfms-empty-property-elements-test016	match
 rdfms-empty-property-elements-test017	match
 rdfms-identity-anon-resources-test001	match
@@ -56,7 +56,7 @@ rdfms-identity-anon-resources-test003	match
 rdfms-identity-anon-resources-test004	match
 rdfms-identity-anon-resources-test005	match
 rdfms-not-id-and-resource-attr-test001	unsupported
-rdfms-not-id-and-resource-attr-test002	unsupported
+rdfms-not-id-and-resource-attr-test002	match
 rdfms-not-id-and-resource-attr-test004	unsupported
 rdfms-not-id-and-resource-attr-test005	unsupported
 rdfms-para196-test001	match

@@ -390,3 +390,62 @@ async fn node_property_attributes_share_the_decoded_literal_limit() {
     let result = read(xml.as_slice(), &config, async |_| Err("unexpected triple")).await;
     assert!(matches!(result, Err(Error::LiteralLimit { limit: 3 })));
 }
+
+#[tokio::test]
+async fn attributes_on_empty_properties_describe_the_named_or_generated_object() {
+    let xml = br#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="urn:ex:" rdf:about="urn:owner" xml:lang="fr">
+      <ex:child rdf:resource="named" rdf:type="Type" ex:title="Named"/>
+      <ex:child ex:title="Fresh"/>
+      <ex:child rdf:nodeID="known" ex:title="Known"/>
+      <ex:ref rdf:nodeID="known"/>
+    </rdf:Description>"#;
+    let mut triples = Vec::new();
+    read(xml.as_slice(), &config(4096), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 8);
+    let children: Vec<_> = triples
+        .iter()
+        .filter(|t| t.predicate().as_str() == "urn:ex:child")
+        .collect();
+    let titles: Vec<_> = triples
+        .iter()
+        .filter(|t| t.predicate().as_str() == "urn:ex:title")
+        .collect();
+    assert_eq!(children.len(), 3);
+    assert_eq!(titles.len(), 3);
+    let named = Iri::parse_owned("https://example.org/a/named".into()).unwrap();
+    assert_eq!(children[0].object(), &Term::Iri(named.clone()));
+    assert_eq!(titles[0].subject(), &Subject::Iri(named));
+    let Term::BlankNode(fresh) = children[1].object() else {
+        panic!("expected generated blank")
+    };
+    assert_eq!(titles[1].subject(), &Subject::BlankNode(fresh.clone()));
+    let Term::BlankNode(known) = children[2].object() else {
+        panic!("expected named blank")
+    };
+    assert_ne!(known, fresh);
+    assert_eq!(titles[2].subject(), &Subject::BlankNode(known.clone()));
+    assert!(
+        triples
+            .iter()
+            .any(|t| t.predicate().as_str() == "urn:ex:ref" && t.object() == children[2].object())
+    );
+}
+
+#[tokio::test]
+async fn attributes_on_properties_require_empty_element_content() {
+    for content in ["text", " ", "<rdf:Description/>"] {
+        let xml = format!(
+            r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="urn:ex:"><ex:child ex:title="bad">{content}</ex:child></rdf:Description>"#
+        );
+        let result = read(xml.as_bytes(), &config(4096), async |_| {
+            Err("unexpected triple")
+        })
+        .await;
+        assert!(matches!(result, Err(Error::Syntax(_))));
+    }
+}

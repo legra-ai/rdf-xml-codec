@@ -14,9 +14,11 @@ and other namespaces,
 `xml:base` and `xml:lang`. A resource property may contain one nested
 node element with the same supported node syntax. Node property attributes
 produce literals with inherited language, while `rdf:type` attributes
-produce IRIs resolved against the active XML base.
+produce IRIs resolved against the active XML base. On an empty property
+element, property attributes describe its resource object, which may be
+identified by an IRI or blank-node label or allocated by the reader.
 
-Reification, collection syntax, attributes on property elements, XML literals, non-ASCII
+Reification, collection syntax, XML literals, non-ASCII
 XML names, and RDF 1.2 extensions remain outside the current reader. Unsupported constructs return an
 error. Use a distinct blank-node scope for each document. If parsing or the
 consumer fails, triples already accepted by the
