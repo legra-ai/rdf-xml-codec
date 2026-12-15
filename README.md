@@ -12,9 +12,11 @@ supports identified and anonymous nodes, typed nodes in the RDF namespace
 and other namespaces,
 `rdf:resource` and `rdf:nodeID` objects, lexical literals, and inherited
 `xml:base` and `xml:lang`. A resource property may contain one nested
-node element with the same supported node syntax.
+node element with the same supported node syntax. Node property attributes
+produce literals with inherited language, while `rdf:type` attributes
+produce IRIs resolved against the active XML base.
 
-Reification, collection syntax, property attributes, XML literals, non-ASCII
+Reification, collection syntax, attributes on property elements, XML literals, non-ASCII
 XML names, and RDF 1.2 extensions remain outside the current reader. Unsupported constructs return an
 error. Use a distinct blank-node scope for each document. If parsing or the
 consumer fails, triples already accepted by the

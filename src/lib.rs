@@ -1,5 +1,6 @@
 //! Bounded, asynchronous RDF/XML input.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::{Iri, IriRef};
@@ -10,6 +11,7 @@ use rdf_structural_model::{BlankNodeId, LanguageTag, Literal, Subject, Term, Tri
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 const READ_AHEAD_BYTES: usize = 8192;
 
@@ -92,6 +94,7 @@ struct Attributes {
     node_id: Option<String>,
     resource: Option<String>,
     datatype: Option<String>,
+    node_properties: BTreeMap<String, String>,
 }
 
 enum Frame {
@@ -178,6 +181,7 @@ where
                             || attrs.node_id.is_some()
                             || attrs.resource.is_some()
                             || attrs.datatype.is_some()
+                            || !attrs.node_properties.is_empty()
                         {
                             return Err(Error::Unsupported("RDF root attributes"));
                         }
@@ -255,10 +259,30 @@ where
                             }
                             let triple = Triple::new(
                                 subject.clone(),
-                                iri(format!("{RDF}type"))?,
+                                iri(RDF_TYPE.to_owned())?,
                                 Term::Iri(iri(format!("{namespace}{local}"))?),
                             );
                             sink(triple).await.map_err(Error::Sink)?;
+                        }
+                        for (predicate, value) in attrs.node_properties {
+                            let object = if predicate == RDF_TYPE {
+                                Term::Iri(resolve(&value, &context.base)?)
+                            } else {
+                                if value.len() > config.max_literal_bytes {
+                                    return Err(Error::LiteralLimit {
+                                        limit: config.max_literal_bytes,
+                                    });
+                                }
+                                Term::Literal(match &context.language {
+                                    Some(language) => {
+                                        Literal::language_tagged(value, language.clone())
+                                    }
+                                    None => Literal::string(value),
+                                })
+                            };
+                            sink(Triple::new(subject.clone(), iri(predicate)?, object))
+                                .await
+                                .map_err(Error::Sink)?;
                         }
                         if let Some(Frame::Property(property)) = frames.last_mut() {
                             property.nested_node = true;
@@ -282,6 +306,9 @@ where
                     }) => {
                         if attrs.about.is_some() {
                             return Err(Error::Unsupported("property rdf:about"));
+                        }
+                        if !attrs.node_properties.is_empty() {
+                            return Err(Error::Unsupported("attributes on property elements"));
                         }
                         if namespace == RDF
                             && matches!(
@@ -464,7 +491,24 @@ fn attributes<E>(
                     (RDF, "nodeID") => &mut result.node_id,
                     (RDF, "resource") => &mut result.resource,
                     (RDF, "datatype") => &mut result.datatype,
-                    _ => return Err(Error::Unsupported("attribute")),
+                    (
+                        RDF,
+                        "RDF" | "Description" | "ID" | "li" | "parseType" | "version" | "aboutEach"
+                        | "aboutEachPrefix" | "bagID",
+                    ) => {
+                        return Err(Error::Unsupported("reserved RDF attribute"));
+                    }
+                    (namespace, local) => {
+                        let predicate = format!("{namespace}{local}");
+                        if result
+                            .node_properties
+                            .insert(predicate, value.into_owned())
+                            .is_some()
+                        {
+                            return Err(Error::Syntax("duplicate expanded attribute name"));
+                        }
+                        continue;
+                    }
                 }
             }
         };
