@@ -326,3 +326,67 @@ async fn ordinary_rdf_vocabulary_nodes_are_distinct_from_reserved_markup() {
         ));
     }
 }
+
+#[tokio::test]
+async fn node_property_attributes_emit_literals_and_resolved_rdf_type() {
+    let xml = br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="urn:ex:" xml:lang="fr">
+      <rdf:Description rdf:about="urn:book" xml:base="types/" ex:title="A &amp; B" rdf:type="Book">
+        <ex:rating>fine</ex:rating>
+      </rdf:Description>
+    </rdf:RDF>"#;
+    let mut triples = Vec::new();
+    read(xml.as_slice(), &config(4096), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 3);
+    let subject = Subject::Iri(Iri::parse_owned("urn:book".into()).unwrap());
+    assert!(triples.iter().all(|triple| triple.subject() == &subject));
+    let title = triples
+        .iter()
+        .find(|triple| triple.predicate().as_str() == "urn:ex:title")
+        .unwrap();
+    let language = rdf_structural_model::LanguageTag::try_new("fr".to_owned()).unwrap();
+    assert_eq!(
+        title.object(),
+        &Term::Literal(rdf_structural_model::Literal::language_tagged(
+            "A & B", language
+        )),
+    );
+    let type_triple = triples
+        .iter()
+        .find(|triple| {
+            triple.predicate().as_str() == "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+        })
+        .unwrap();
+    assert_eq!(
+        type_triple.object(),
+        &Term::Iri(Iri::parse_owned("https://example.org/a/types/Book".into()).unwrap())
+    );
+}
+
+#[tokio::test]
+async fn node_attributes_cannot_duplicate_an_expanded_name_through_aliases() {
+    let xml = br#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:x="urn:field:" xmlns:y="urn:field:" x:p="a" y:p="b"/>"#;
+    let result = read(xml.as_slice(), &config(4096), async |_| {
+        Err("unexpected triple")
+    })
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Syntax("duplicate expanded attribute name"))
+    ));
+}
+
+#[tokio::test]
+async fn node_property_attributes_share_the_decoded_literal_limit() {
+    let xml = br#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="urn:ex:" ex:title="&amp;abc"/>"#;
+    let config = config(4096).with_state_limits(
+        NonZeroUsize::new(1024).unwrap(),
+        NonZeroUsize::new(3).unwrap(),
+    );
+    let result = read(xml.as_slice(), &config, async |_| Err("unexpected triple")).await;
+    assert!(matches!(result, Err(Error::LiteralLimit { limit: 3 })));
+}
