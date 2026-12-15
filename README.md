@@ -1,19 +1,21 @@
 # rdf-xml-codec
 
-Planned Rust reader and writer for RDF/XML.
+Streaming Rust reader and writer for a subset of RDF/XML.
 
 The first reader emits shared `rdf-structural-model` triples from a Tokio
 `AsyncRead`. It awaits the consumer with at most 8 KiB of input read-ahead
 and requires a document byte budget. Separate configurable XML event and
 decoded literal limits default to 128 KiB and 1 MiB. The reader supports UTF-8 XML 1.0
-`rdf:RDF` documents with identified node elements, typed nodes,
+documents with an `rdf:RDF` wrapper or one standalone node. It
+supports identified and anonymous nodes, typed nodes,
 `rdf:resource` and `rdf:nodeID` objects, lexical literals, and inherited
 `xml:base` and `xml:lang`.
 
-Nested node elements, anonymous node allocation, reification, collection
+Nested node elements, reification, collection
 syntax, property attributes, XML literals, non-ASCII XML names, and RDF 1.2
 extensions remain outside this first slice. Unsupported constructs return an
-error. If parsing or the consumer fails, triples already accepted by the
+error. Use a distinct blank-node scope for each document. If parsing or the
+consumer fails, triples already accepted by the
 consumer remain accepted. Use a transactional consumer for atomic ingestion.
 The first writer emits one bounded RDF/XML description per triple. It awaits
 the Tokio sink before accepting another triple and writes a valid empty
