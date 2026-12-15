@@ -94,7 +94,7 @@ struct Attributes {
     node_id: Option<String>,
     resource: Option<String>,
     datatype: Option<String>,
-    node_properties: BTreeMap<String, String>,
+    properties: BTreeMap<String, String>,
 }
 
 enum Frame {
@@ -115,6 +115,7 @@ struct Property {
     object: Option<Term>,
     text: String,
     nested_node: bool,
+    attributes: BTreeMap<String, String>,
 }
 
 /// Read UTF-8 XML 1.0 RDF/XML and await the consumer for each triple.
@@ -181,7 +182,7 @@ where
                             || attrs.node_id.is_some()
                             || attrs.resource.is_some()
                             || attrs.datatype.is_some()
-                            || !attrs.node_properties.is_empty()
+                            || !attrs.properties.is_empty()
                         {
                             return Err(Error::Unsupported("RDF root attributes"));
                         }
@@ -223,15 +224,7 @@ where
                             (Some(about), None) => Subject::Iri(resolve(about, &context.base)?),
                             (None, Some(id)) => Subject::BlankNode(blank(config, id)?),
                             (None, None) => {
-                                // Explicit rdf:nodeID values are NCNames and
-                                // cannot begin with a digit. Both identities
-                                // share the caller's document scope.
-                                anonymous_nodes += 1;
-                                let label = format!("0{anonymous_nodes}");
-                                Subject::BlankNode(
-                                    BlankNodeId::try_new(config.scope.clone(), label)
-                                        .map_err(|_| Error::Syntax("invalid blank node label"))?,
-                                )
+                                Subject::BlankNode(fresh_blank(config, &mut anonymous_nodes)?)
                             }
                             (Some(_), Some(_)) => {
                                 return Err(Error::Syntax("conflicting node identifiers"));
@@ -264,26 +257,14 @@ where
                             );
                             sink(triple).await.map_err(Error::Sink)?;
                         }
-                        for (predicate, value) in attrs.node_properties {
-                            let object = if predicate == RDF_TYPE {
-                                Term::Iri(resolve(&value, &context.base)?)
-                            } else {
-                                if value.len() > config.max_literal_bytes {
-                                    return Err(Error::LiteralLimit {
-                                        limit: config.max_literal_bytes,
-                                    });
-                                }
-                                Term::Literal(match &context.language {
-                                    Some(language) => {
-                                        Literal::language_tagged(value, language.clone())
-                                    }
-                                    None => Literal::string(value),
-                                })
-                            };
-                            sink(Triple::new(subject.clone(), iri(predicate)?, object))
-                                .await
-                                .map_err(Error::Sink)?;
-                        }
+                        emit_attributes(
+                            attrs.properties,
+                            &subject,
+                            &context,
+                            config.max_literal_bytes,
+                            &mut sink,
+                        )
+                        .await?;
                         if let Some(Frame::Property(property)) = frames.last_mut() {
                             property.nested_node = true;
                             property.object = Some(match &subject {
@@ -306,9 +287,6 @@ where
                     }) => {
                         if attrs.about.is_some() {
                             return Err(Error::Unsupported("property rdf:about"));
-                        }
-                        if !attrs.node_properties.is_empty() {
-                            return Err(Error::Unsupported("attributes on property elements"));
                         }
                         if namespace == RDF
                             && matches!(
@@ -334,6 +312,9 @@ where
                                 Some(Term::Iri(resolve(reference, &context.base)?))
                             }
                             (None, Some(id)) => Some(Term::BlankNode(blank(config, id)?)),
+                            (None, None) if !attrs.properties.is_empty() => {
+                                Some(Term::BlankNode(fresh_blank(config, &mut anonymous_nodes)?))
+                            }
                             (None, None) => None,
                             (Some(_), Some(_)) => {
                                 return Err(Error::Syntax("conflicting property objects"));
@@ -344,6 +325,9 @@ where
                             .as_deref()
                             .map(|value| resolve(value, &context.base))
                             .transpose()?;
+                        if !attrs.properties.is_empty() && datatype.is_some() {
+                            return Err(Error::Unsupported("datatype with property attributes"));
+                        }
                         if object.is_some() && datatype.is_some() {
                             return Err(Error::Syntax("literal datatype on resource property"));
                         }
@@ -364,13 +348,14 @@ where
                             object,
                             text: String::new(),
                             nested_node: false,
+                            attributes: attrs.properties,
                         })));
                     }
                 }
             }
             Event::End(_) => {
                 if let Some(Frame::Property(p)) = frames.pop() {
-                    let object = match (p.object, p.datatype, p.context.language) {
+                    let object = match (p.object, p.datatype, &p.context.language) {
                         (Some(object), _, _) if p.text.is_empty() => object,
                         (Some(_), _, _) => return Err(Error::Syntax("text in resource property")),
                         (None, Some(datatype), _) => Term::Literal(
@@ -378,10 +363,29 @@ where
                                 .map_err(|_| Error::Syntax("invalid typed literal"))?,
                         ),
                         (None, None, Some(language)) => {
-                            Term::Literal(Literal::language_tagged(p.text, language))
+                            Term::Literal(Literal::language_tagged(p.text, language.clone()))
                         }
                         (None, None, None) => Term::Literal(Literal::string(p.text)),
                     };
+                    if !p.attributes.is_empty() {
+                        let subject = match &object {
+                            Term::Iri(iri) => Subject::Iri(iri.clone()),
+                            Term::BlankNode(blank) => Subject::BlankNode(blank.clone()),
+                            _ => {
+                                return Err(Error::Syntax(
+                                    "property attributes require a resource",
+                                ));
+                            }
+                        };
+                        emit_attributes(
+                            p.attributes,
+                            &subject,
+                            &p.context,
+                            config.max_literal_bytes,
+                            &mut sink,
+                        )
+                        .await?;
+                    }
                     sink(Triple::new(p.subject, p.predicate, object))
                         .await
                         .map_err(Error::Sink)?;
@@ -454,6 +458,45 @@ where
     }
 }
 
+fn fresh_blank<E>(config: &Config, counter: &mut usize) -> Result<BlankNodeId, Error<E>> {
+    // An explicit rdf:nodeID is an NCName and cannot begin with a digit.
+    // Each generated identity consumes at least one byte of the document.
+    *counter += 1;
+    BlankNodeId::try_new(config.scope.clone(), format!("0{counter}"))
+        .map_err(|_| Error::Syntax("invalid blank node label"))
+}
+
+async fn emit_attributes<F, E>(
+    attributes: BTreeMap<String, String>,
+    subject: &Subject,
+    context: &Context,
+    max_literal_bytes: usize,
+    sink: &mut F,
+) -> Result<(), Error<E>>
+where
+    F: AsyncFnMut(Triple) -> Result<(), E>,
+{
+    for (predicate, value) in attributes {
+        let object = if predicate == RDF_TYPE {
+            Term::Iri(resolve(&value, &context.base)?)
+        } else {
+            if value.len() > max_literal_bytes {
+                return Err(Error::LiteralLimit {
+                    limit: max_literal_bytes,
+                });
+            }
+            Term::Literal(match &context.language {
+                Some(language) => Literal::language_tagged(value, language.clone()),
+                None => Literal::string(value),
+            })
+        };
+        sink(Triple::new(subject.clone(), iri(predicate)?, object))
+            .await
+            .map_err(Error::Sink)?;
+    }
+    Ok(())
+}
+
 fn attributes<E>(
     resolver: &NamespaceResolver,
     element: &BytesStart<'_>,
@@ -491,6 +534,9 @@ fn attributes<E>(
                     (RDF, "nodeID") => &mut result.node_id,
                     (RDF, "resource") => &mut result.resource,
                     (RDF, "datatype") => &mut result.datatype,
+                    (RDF, "annotation" | "annotationNodeID") => {
+                        return Err(Error::Unsupported("RDF 1.2 annotation attributes"));
+                    }
                     (
                         RDF,
                         "RDF" | "Description" | "ID" | "li" | "parseType" | "version" | "aboutEach"
@@ -501,7 +547,7 @@ fn attributes<E>(
                     (namespace, local) => {
                         let predicate = format!("{namespace}{local}");
                         if result
-                            .node_properties
+                            .properties
                             .insert(predicate, value.into_owned())
                             .is_some()
                         {
