@@ -18,7 +18,7 @@ rdf-node-element-test001	match
 rdf-ns-prefix-confusion-test0001	match
 rdf-ns-prefix-confusion-test0003	match
 rdf-ns-prefix-confusion-test0004	unsupported
-rdf-ns-prefix-confusion-test0005	unsupported
+rdf-ns-prefix-confusion-test0005	match
 rdf-ns-prefix-confusion-test0006	match
 rdf-ns-prefix-confusion-test0009	match
 rdf-ns-prefix-confusion-test0010	match
@@ -37,12 +37,12 @@ rdfms-empty-property-elements-error001	unsupported
 rdfms-empty-property-elements-error002	unsupported
 rdfms-empty-property-elements-test001	match
 rdfms-empty-property-elements-test002	match
-rdfms-empty-property-elements-test004	unsupported
+rdfms-empty-property-elements-test004	match
 rdfms-empty-property-elements-test005	unsupported
 rdfms-empty-property-elements-test006	unsupported
 rdfms-empty-property-elements-test007	match
 rdfms-empty-property-elements-test008	match
-rdfms-empty-property-elements-test010	unsupported
+rdfms-empty-property-elements-test010	match
 rdfms-empty-property-elements-test011	unsupported
 rdfms-empty-property-elements-test012	unsupported
 rdfms-empty-property-elements-test013	match

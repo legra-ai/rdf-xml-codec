@@ -17,6 +17,8 @@ produce literals with inherited language, while `rdf:type` attributes
 produce IRIs resolved against the active XML base. On an empty property
 element, property attributes describe its resource object, which may be
 identified by an IRI or blank-node label or allocated by the reader.
+A property with `rdf:parseType="Resource"` allocates a blank node and
+uses it as the subject of the contained properties.
 
 Reification, collection syntax, XML literals, non-ASCII
 XML names, and RDF 1.2 extensions remain outside the current reader. Unsupported constructs return an

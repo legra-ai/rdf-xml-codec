@@ -449,3 +449,66 @@ async fn attributes_on_properties_require_empty_element_content() {
         assert!(matches!(result, Err(Error::Syntax(_))));
     }
 }
+
+#[tokio::test]
+async fn parse_type_resource_creates_scoped_nodes_without_implicit_type_triples() {
+    let xml = br#"<r:Description xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:" r:about="urn:root">
+      <e:child r:parseType="Resource" xml:base="rel/" xml:lang="en">
+        <r:li>first</r:li>
+        <e:link r:resource="target"/>
+        <e:child r:parseType="Resource"/>
+      </e:child>
+      <r:li>root</r:li>
+    </r:Description>"#;
+    let mut triples = Vec::new();
+    read(xml.as_slice(), &config(4096), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 5);
+    let root = Subject::Iri(Iri::parse_owned("urn:root".into()).unwrap());
+    assert_eq!(triples[0].subject(), &root);
+    let Term::BlankNode(child) = triples[0].object() else {
+        panic!("expected resource node")
+    };
+    let child_subject = Subject::BlankNode(child.clone());
+    assert_eq!(triples[1].subject(), &child_subject);
+    assert_eq!(triples[2].subject(), &child_subject);
+    assert_eq!(triples[3].subject(), &child_subject);
+    let Term::BlankNode(grandchild) = triples[3].object() else {
+        panic!("expected resource node")
+    };
+    assert_ne!(grandchild, child);
+    assert_eq!(
+        triples[2].object(),
+        &Term::Iri(Iri::parse_owned("https://example.org/a/rel/target".into()).unwrap())
+    );
+    let language = rdf_structural_model::LanguageTag::try_new("en".into()).unwrap();
+    assert_eq!(
+        triples[1].object(),
+        &Term::Literal(rdf_structural_model::Literal::language_tagged(
+            "first", language
+        ))
+    );
+    assert_eq!(triples[1].predicate(), triples[4].predicate());
+    assert_eq!(triples[4].subject(), &root);
+}
+
+#[tokio::test]
+async fn parse_type_resource_refuses_conflicting_attributes_before_output() {
+    let xml = br#"<r:Description xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:" r:about="urn:root">
+      <e:child r:parseType="Resource" r:nodeID="named"/>
+    </r:Description>"#;
+    let result = read(xml.as_slice(), &config(4096), async |_| {
+        Err("unexpected triple")
+    })
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Syntax(
+            "conflicting attributes on parseType Resource"
+        ))
+    ));
+}
