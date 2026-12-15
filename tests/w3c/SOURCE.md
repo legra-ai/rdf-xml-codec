@@ -14,13 +14,12 @@ does not pass a positive or negative test. Neither a failed fixture read nor
 an unknown manifest entry is silently skipped.
 
 The checked-in TSVs record this implementation's exact outcomes. Review
-any changed row when extending the implementation. The dedicated positive
-regression for the official container member case additionally requires
-that one case to produce the expected graph.
+any changed row when extending the implementation. Dedicated regressions also compare the official container member, standalone
+node document, and reserved XML attribute cases against their expected graphs.
 
 | Suite | Entries | Graph matches | Expected rejections | Unsupported | Unexpected rejections |
 | -- | --: | --: | --: | --: | --: |
-| RDF 1.1 | 166 | 43 | 1 | 119 | 3 |
+| RDF 1.1 | 166 | 52 | 2 | 111 | 1 |
 | RDF 1.2 additions | 31 | 0 | 0 | 31 | 0 |
 
 There are no graph mismatches or unexpected acceptances at this baseline.

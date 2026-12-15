@@ -201,3 +201,35 @@ async fn membership_ordinals_restart_per_node_and_ignore_explicit_predicates() {
             .map(|local| format!("http://www.w3.org/1999/02/22-rdf-syntax-ns#{local}"))
     );
 }
+
+#[tokio::test]
+async fn anonymous_nodes_are_distinct_from_each_other_and_explicit_labels() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:">
+      <e:Thing/><e:Thing r:nodeID="node1"/><e:Thing/>
+    </r:RDF>"#;
+    let mut subjects = std::collections::HashSet::new();
+    read(xml.as_slice(), &config(4096), async |triple| {
+        let Subject::BlankNode(subject) = triple.subject() else {
+            panic!("expected blank node");
+        };
+        assert_eq!(subject.scope().as_str(), "urn:scope");
+        assert!(subjects.insert(subject.clone()));
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(subjects.len(), 3);
+}
+
+#[tokio::test]
+async fn rejects_a_second_document_element() {
+    let xml = br#"<e:Thing xmlns:e="urn:ex:"/><e:Thing xmlns:e="urn:ex:"/>"#;
+    let mut accepted = 0;
+    let result = read(xml.as_slice(), &config(4096), async |_| {
+        accepted += 1;
+        Ok::<_, Infallible>(())
+    })
+    .await;
+    assert!(matches!(result, Err(Error::Syntax(_))));
+    assert_eq!(accepted, 1);
+}

@@ -127,6 +127,7 @@ where
     let mut buffer = Vec::new();
     let mut frames = Vec::new();
     let mut root_found = false;
+    let mut anonymous_nodes = 0_usize;
     let mut declaration_seen = false;
 
     loop {
@@ -152,8 +153,11 @@ where
                 let (namespace, local) = resolver.resolve_element(element.name());
                 let (namespace, local) = expanded(namespace, local.as_ref())?;
                 let attrs = attributes(resolver, &element)?;
+                if frames.is_empty() && root_found {
+                    return Err(Error::Syntax("expected exactly one document element"));
+                }
                 match frames.last_mut() {
-                    None if !root_found && namespace == RDF && local == "RDF" => {
+                    None if namespace == RDF && local == "RDF" => {
                         if attrs.about.is_some()
                             || attrs.node_id.is_some()
                             || attrs.resource.is_some()
@@ -171,16 +175,32 @@ where
                         frames.push(Frame::Root(context));
                         root_found = true;
                     }
-                    None => return Err(Error::Syntax("expected exactly one rdf:RDF root")),
-                    Some(Frame::Root(context)) => {
-                        let context = apply_context(context.clone(), &attrs)?;
+                    None | Some(Frame::Root(_)) => {
+                        let inherited = match frames.last() {
+                            Some(Frame::Root(context)) => context.clone(),
+                            _ => Context {
+                                base: config.base.clone(),
+                                language: None,
+                            },
+                        };
+                        let context = apply_context(inherited, &attrs)?;
                         if attrs.resource.is_some() || attrs.datatype.is_some() {
                             return Err(Error::Unsupported("node property attributes"));
                         }
                         let subject = match (attrs.about.as_deref(), attrs.node_id.as_deref()) {
                             (Some(about), None) => Subject::Iri(resolve(about, &context.base)?),
                             (None, Some(id)) => Subject::BlankNode(blank(config, id)?),
-                            (None, None) => return Err(Error::Unsupported("anonymous node")),
+                            (None, None) => {
+                                // Explicit rdf:nodeID values are NCNames and
+                                // cannot begin with a digit. Both identities
+                                // share the caller's document scope.
+                                anonymous_nodes += 1;
+                                let label = format!("0{anonymous_nodes}");
+                                Subject::BlankNode(
+                                    BlankNodeId::try_new(config.scope.clone(), label)
+                                        .map_err(|_| Error::Syntax("invalid blank node label"))?,
+                                )
+                            }
                             (Some(_), Some(_)) => {
                                 return Err(Error::Syntax("conflicting node identifiers"));
                             }
@@ -201,6 +221,7 @@ where
                             subject,
                             members: 0,
                         });
+                        root_found = true;
                     }
                     Some(Frame::Node {
                         context,
@@ -370,19 +391,33 @@ fn attributes<E>(
             }
             continue;
         }
-        let (namespace, local) = resolver.resolve_attribute(QName(attr.key.as_ref()));
-        let (namespace, local) = expanded(namespace, local.as_ref())?;
-        let destination = match (namespace, local) {
-            (XML, "base") => &mut result.base,
-            (XML, "lang") => &mut result.language,
-            (RDF, "about") => &mut result.about,
-            (RDF, "nodeID") => &mut result.node_id,
-            (RDF, "resource") => &mut result.resource,
-            (RDF, "datatype") => &mut result.datatype,
-            _ => return Err(Error::Unsupported("attribute")),
-        };
+        let name = QName(attr.key.as_ref());
+        let (namespace, local) = resolver.resolve_attribute(name);
         let value = attr.normalized_value(XmlVersion::Explicit1_0)?;
         check_text(&value)?;
+        let destination = match (namespace, local.as_ref()) {
+            (ResolveResult::Bound(namespace), "base") if namespace.0 == XML => &mut result.base,
+            (ResolveResult::Bound(namespace), "lang") if namespace.0 == XML => &mut result.language,
+            (namespace, local) => {
+                let prefix = name.prefix();
+                let xml_name = prefix.as_ref().map_or(local, AsRef::as_ref);
+                if !matches!(namespace, ResolveResult::Unknown(_))
+                    && xml_name
+                        .get(..3)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("xml"))
+                {
+                    continue;
+                }
+                let (namespace, local) = expanded(namespace, local)?;
+                match (namespace, local) {
+                    (RDF, "about") => &mut result.about,
+                    (RDF, "nodeID") => &mut result.node_id,
+                    (RDF, "resource") => &mut result.resource,
+                    (RDF, "datatype") => &mut result.datatype,
+                    _ => return Err(Error::Unsupported("attribute")),
+                }
+            }
+        };
         if destination.replace(value.into_owned()).is_some() {
             return Err(Error::Syntax("duplicate expanded attribute name"));
         }

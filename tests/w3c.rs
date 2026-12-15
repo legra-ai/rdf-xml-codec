@@ -257,3 +257,34 @@ async fn expands_the_official_container_member_case() {
         .unwrap();
     assert_eq!(actual(xml, id).await.unwrap(), expected);
 }
+
+#[tokio::test]
+async fn accepts_the_official_standalone_node_document() {
+    let xml = include_bytes!("w3c/rdf11/rdf-element-not-mandatory/test001.rdf");
+    let id =
+        "https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-xml/rdf-element-not-mandatory/test001.rdf";
+    let mut expected = oxttl::NTriplesParser::new()
+        .for_slice(include_bytes!(
+            "w3c/rdf11/rdf-element-not-mandatory/test001.nt"
+        ))
+        .collect::<Result<Graph, _>>()
+        .unwrap();
+    expected.canonicalize(CanonicalizationAlgorithm::Unstable);
+    let mut result = actual(xml, id).await.unwrap();
+    result.canonicalize(CanonicalizationAlgorithm::Unstable);
+    assert_eq!(result, expected);
+}
+
+#[tokio::test]
+async fn projects_reserved_xml_attributes_out_of_rdf_events() {
+    let xml = include_bytes!("w3c/rdf11/unrecognised-xml-attributes/test002.rdf");
+    let id =
+        "https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-xml/unrecognised-xml-attributes/test002.rdf";
+    let expected = oxttl::NTriplesParser::new()
+        .for_slice(include_bytes!(
+            "w3c/rdf11/unrecognised-xml-attributes/test002.nt"
+        ))
+        .collect::<Result<Graph, _>>()
+        .unwrap();
+    assert_eq!(actual(xml, id).await.unwrap(), expected);
+}
