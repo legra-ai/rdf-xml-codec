@@ -8,7 +8,8 @@ and requires a document byte budget. Separate configurable XML event and
 decoded literal limits default to 128 KiB and 1 MiB. The configurable XML
 element depth limit defaults to 64. The reader supports UTF-8 XML 1.0
 documents with an `rdf:RDF` wrapper or one standalone node. It
-supports identified and anonymous nodes, typed nodes,
+supports identified and anonymous nodes, typed nodes in the RDF namespace
+and other namespaces,
 `rdf:resource` and `rdf:nodeID` objects, lexical literals, and inherited
 `xml:base` and `xml:lang`. A resource property may contain one nested
 node element with the same supported node syntax.

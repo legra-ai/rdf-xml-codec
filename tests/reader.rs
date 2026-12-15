@@ -294,3 +294,35 @@ async fn malformed_nested_properties_and_over_budget_frames_stop_the_reader() {
         ));
     }
 }
+
+#[tokio::test]
+async fn ordinary_rdf_vocabulary_nodes_are_distinct_from_reserved_markup() {
+    let usable = br#"<r:Statement xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" r:about="urn:stmt"/>"#;
+    let mut count = 0;
+    read(usable.as_slice(), &config(4096), async |triple| {
+        assert_eq!(
+            triple.object(),
+            &Term::Iri(
+                Iri::parse_owned("http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement".into())
+                    .unwrap()
+            )
+        );
+        count += 1;
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+    for name in ["li", "about", "aboutEach", "version"] {
+        let xml = format!(r#"<r:{name} xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>"#);
+        assert!(matches!(
+            read(
+                xml.as_bytes(),
+                &config(4096),
+                async |_| Ok::<_, Infallible>(())
+            )
+            .await,
+            Err(Error::Syntax("reserved RDF node name"))
+        ));
+    }
+}
