@@ -288,3 +288,42 @@ async fn round_trips_entity_escaped_predicate_namespaces() {
     .unwrap();
     assert_eq!(actual, [triple]);
 }
+
+#[tokio::test]
+async fn version_predicate_round_trips_only_under_the_rdf11_grammar() {
+    use rdf_xml_codec::Syntax;
+
+    let triple = Triple::new(
+        Subject::Iri(iri("urn:subject")),
+        iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#version"),
+        Term::Literal(Literal::string("ordinary vocabulary")),
+    );
+    let mut rdf12 = Writer::new_rdf12(Vec::new(), bound(4096));
+    assert!(matches!(
+        rdf12.write(&triple).await,
+        Err(WriteError::Unsupported("reserved RDF predicate name"))
+    ));
+    let output = rdf12.finish().await.unwrap();
+    assert!(
+        !String::from_utf8(output)
+            .unwrap()
+            .contains("ordinary vocabulary")
+    );
+
+    let mut rdf11 = Writer::new(Vec::new(), bound(4096));
+    rdf11.write(&triple).await.unwrap();
+    let xml = rdf11.finish().await.unwrap();
+    let mut read_back = Vec::new();
+    read(
+        xml.as_slice(),
+        &Config::new(iri("urn:scope"), iri("urn:base"), bound(xml.len()))
+            .with_syntax(Syntax::Rdf11),
+        async |item| {
+            read_back.push(item);
+            Ok::<_, Infallible>(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(read_back, [triple]);
+}

@@ -973,3 +973,108 @@ async fn canonical_namespace_refusal_is_reported_before_emission() {
         ))
     ));
 }
+
+#[tokio::test]
+async fn rdf12_rejects_version_predicates_under_either_qname_split() {
+    use rdf_xml_codec::Syntax;
+
+    for element in [
+        r#"<rdf:version>literal</rdf:version>"#,
+        r#"<v:sion xmlns:v="http://www.w3.org/1999/02/22-rdf-syntax-ns#ver">literal</v:sion>"#,
+    ] {
+        let input = format!(
+            r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" rdf:about="urn:s">{element}</rdf:Description>"#
+        );
+        let result = read(input.as_bytes(), &config(4096), async |_| {
+            Err("reserved predicate reached sink")
+        })
+        .await;
+        assert!(matches!(
+            result,
+            Err(Error::Syntax("reserved RDF property name"))
+        ));
+        let mut triples = Vec::new();
+        read(
+            input.as_bytes(),
+            &config(4096).with_syntax(Syntax::Rdf11),
+            async |triple| {
+                triples.push(triple);
+                Ok::<_, Infallible>(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(triples.len(), 1);
+        assert_eq!(
+            triples[0].predicate().as_str(),
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#version"
+        );
+    }
+}
+
+#[tokio::test]
+async fn expanded_qnames_recognize_wrapper_description_list_and_version() {
+    use rdf_structural_model::{BaseDirection, LanguageTag, Literal};
+
+    let input = br#"<r:DF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#R" xmlns:d="http://www.w3.org/1999/02/22-rdf-syntax-ns#Des" xmlns:a="http://www.w3.org/1999/02/22-rdf-syntax-ns#ab" xmlns:v="http://www.w3.org/1999/02/22-rdf-syntax-ns#ver" xmlns:l="http://www.w3.org/1999/02/22-rdf-syntax-ns#l" xmlns:its="http://www.w3.org/2005/11/its" v:sion="1.2">
+        <d:cription a:out="urn:s" xml:lang="en">
+            <l:i its:dir="rtl">literal</l:i>
+        </d:cription>
+    </r:DF>"#;
+    let mut triples = Vec::new();
+    read(input.as_slice(), &config(4096), async |triple| {
+        triples.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 1);
+    assert_eq!(
+        triples[0].predicate().as_str(),
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#_1"
+    );
+    assert_eq!(
+        triples[0].object(),
+        &Term::Literal(Literal::directional(
+            "literal",
+            LanguageTag::try_new("en".to_owned()).unwrap(),
+            BaseDirection::Rtl,
+        ))
+    );
+}
+
+#[tokio::test]
+async fn an_alternate_qname_cannot_bypass_rdf11_core_syntax_restrictions() {
+    use rdf_xml_codec::Syntax;
+
+    for markup in [
+        r#"<i:D xmlns:i="http://www.w3.org/1999/02/22-rdf-syntax-ns#I">invalid property</i:D>"#,
+        r#"<e:link xmlns:e="urn:ex:" xmlns:i="http://www.w3.org/1999/02/22-rdf-syntax-ns#I" i:D="valid-id"/>"#,
+    ] {
+        let input = format!(
+            r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" rdf:about="urn:s">{markup}</rdf:Description>"#
+        );
+        let mut triples = Vec::new();
+        let result = read(
+            input.as_bytes(),
+            &config(4096).with_syntax(Syntax::Rdf11),
+            async |triple| {
+                triples.push(triple);
+                Ok::<_, Infallible>(())
+            },
+        )
+        .await;
+        if markup.starts_with("<i:") {
+            assert!(matches!(
+                result,
+                Err(Error::Syntax("reserved RDF property name"))
+            ));
+            assert!(triples.is_empty());
+        } else {
+            result.unwrap();
+            assert_eq!(triples.len(), 5);
+            assert!(triples.iter().any(|triple| triple.predicate().as_str()
+                == "http://www.w3.org/1999/02/22-rdf-syntax-ns#subject"));
+        }
+    }
+}
