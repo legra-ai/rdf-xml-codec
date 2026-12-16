@@ -36,11 +36,14 @@ impl Document {
                 limit: self.config.max_depth,
             });
         }
+        // Parse the attributes first: this validates the element's namespace
+        // declarations before `expanded` relies on them.
+        let attributes = Attributes::parse(resolver, element, self.config.syntax)?;
         let (namespace, local) = resolver.resolve_element(element.name());
         let (namespace, local) = expanded(namespace, local.as_ref())?;
         let element = Element {
             name: format!("{namespace}{local}"),
-            attributes: Attributes::parse(resolver, element, self.config.syntax)?,
+            attributes,
         };
         if self.frames.is_empty() && self.root_found {
             return Err(Error::Syntax("expected exactly one document element"));
