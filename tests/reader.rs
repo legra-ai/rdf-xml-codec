@@ -685,3 +685,16 @@ async fn direction_requires_an_enabled_version_and_a_valid_value() {
         }
     ));
 }
+
+#[tokio::test]
+async fn refuses_conflicting_annotations_before_emitting_the_property() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:e:">
+      <r:Description r:about="urn:s"><e:p r:annotation="urn:reifier" r:annotationNodeID="other">x</e:p></r:Description>
+    </r:RDF>"#;
+    let sink =
+        async |_: Triple| -> Result<(), Infallible> { panic!("ambiguous statement escaped") };
+    assert!(matches!(
+        read(xml.as_slice(), &config(xml.len()), sink).await,
+        Err(Error::Syntax("conflicting RDF annotation identifiers"))
+    ));
+}
