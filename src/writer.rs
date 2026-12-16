@@ -2,10 +2,11 @@
 
 use std::num::NonZeroUsize;
 
+use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, LiteralFacets, Subject, Term, Triple};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::{RDF, XML, ascii_name};
+use crate::{RDF, XML, ncname_char, ncname_start};
 
 const START: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n";
 const START_RDF12: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:its=\"http://www.w3.org/2005/11/its\" rdf:version=\"1.2\" its:version=\"2.0\">\n";
@@ -124,7 +125,11 @@ impl Fragment {
         rdf12: bool,
         depth: usize,
     ) -> Result<(), WriteError> {
-        let (namespace, local) = predicate_name(triple.predicate().as_str())?;
+        let predicate = triple.predicate().as_str();
+        if predicate.len() > self.limit - self.bytes.len() {
+            return Err(WriteError::FragmentLimit { limit: self.limit });
+        }
+        let (namespace, local) = predicate_name(predicate)?;
         self.put("<rdf:Description")?;
         match triple.subject() {
             Subject::Iri(iri) => self.attr("rdf:about", iri.as_str())?,
@@ -257,26 +262,29 @@ fn predicate_name(iri: &str) -> Result<(&str, &str), WriteError> {
     {
         return Err(WriteError::Unsupported("reserved RDF predicate name"));
     }
-    let offset = iri
-        .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
-        .map_or(0, |offset| {
-            offset
-                + iri[offset..]
-                    .chars()
-                    .next()
-                    .expect("character boundary")
-                    .len_utf8()
-        });
-    let (namespace, local) = iri.split_at(offset);
-    if namespace.is_empty()
-        || namespace == XML
-        || namespace == "http://www.w3.org/2000/xmlns/"
-        || namespace.contains('&')
-        || !ascii_name(local)
-    {
-        return Err(WriteError::Unsupported(
-            "predicate without a supported XML name split",
-        ));
+    let suffix_start = iri
+        .char_indices()
+        .rev()
+        .find_map(|(index, character)| {
+            (!ncname_char(character)).then_some(index + character.len_utf8())
+        })
+        .unwrap_or(0);
+    if iri[..suffix_start].contains('&') {
+        return Err(WriteError::Unsupported("escaped namespace name"));
     }
-    Ok((namespace, local))
+    for (index, character) in iri[suffix_start..].char_indices() {
+        if !ncname_start(character) {
+            continue;
+        }
+        let (namespace, local) = iri.split_at(suffix_start + index);
+        if namespace != XML
+            && namespace != "http://www.w3.org/2000/xmlns/"
+            && Iri::parse(namespace).is_ok()
+        {
+            return Ok((namespace, local));
+        }
+    }
+    Err(WriteError::Unsupported(
+        "predicate without a supported XML name split",
+    ))
 }

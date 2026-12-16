@@ -38,3 +38,11 @@ uses that form. [Section 6.2.19](https://www.w3.org/TR/2026/WD-rdf12-xml-2026121
 instead names a property-element list and describes a synthetic enclosing node.
 The reader tests qualify the pinned node-element form. A property-list form
 defined by a later draft would need its own expected-graph fixtures.
+
+## Writer qualification
+
+The writer regression starts from each positive manifest's expected N-Triples
+graph using the independent test parser. It constructs shared RDF terms,
+writes them through the version-specific RDF/XML writer, and compares the
+decoded output graph up to blank-node renaming. It covers all 126 RDF 1.1
+and 29 RDF 1.2 positive graphs. The negative fixtures exercise reader syntax.

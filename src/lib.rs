@@ -875,8 +875,8 @@ fn expanded<'a, E>(
     };
     let namespace = check_text(namespace.0)?;
     let local = check_text(local)?;
-    if !ascii_name(local) {
-        return Err(Error::Unsupported("non-ASCII or malformed XML name"));
+    if !ncname(local) {
+        return Err(Error::Syntax("invalid XML local name"));
     }
     Ok((namespace, local))
 }
@@ -890,22 +890,15 @@ fn ncname_start(c: char) -> bool {
         | '\u{fdf0}'..='\u{fffd}' | '\u{10000}'..='\u{effff}')
 }
 
-fn ncname(value: &str) -> bool {
-    let mut chars = value.chars();
-    chars.next().is_some_and(ncname_start)
-        && chars.all(|c| {
-            ncname_start(c)
-                || matches!(c, '-' | '.' | '0'..='9'
-            | '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}')
-        })
+fn ncname_char(c: char) -> bool {
+    ncname_start(c)
+        || matches!(c, '-' | '.' | '0'..='9' | '\u{b7}' | '\u{300}'..='\u{36f}'
+            | '\u{203f}'..='\u{2040}')
 }
 
-fn ascii_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    bytes
-        .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+fn ncname(value: &str) -> bool {
+    let mut chars = value.chars();
+    chars.next().is_some_and(ncname_start) && chars.all(ncname_char)
 }
 
 fn blank<E>(config: &Config, id: &str) -> Result<BlankNodeId, Error<E>> {

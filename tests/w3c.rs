@@ -177,19 +177,22 @@ fn cases(graph: &Graph) -> (&str, Vec<Case<'_>>) {
     (base, cases)
 }
 
-async fn qualify(revision: &str, expected_count: usize) -> BTreeMap<String, &'static str> {
-    let directory = Path::new(W3C).join(revision);
+fn load_manifest(revision: &str, directory: &Path) -> Graph {
     let manifest_base = match revision {
         "rdf11" => "https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-xml/manifest.ttl",
         "rdf12" => "https://w3c.github.io/rdf-tests/rdf/rdf12/rdf-xml/eval/manifest.ttl",
         _ => unreachable!(),
     };
-    let manifest = oxttl::TurtleParser::new()
+    oxttl::TurtleParser::new()
         .with_base_iri(manifest_base)
         .unwrap()
         .for_slice(&std::fs::read(directory.join("manifest.ttl")).unwrap())
         .collect::<Result<Graph, _>>()
-        .unwrap();
+        .unwrap()
+}
+async fn qualify(revision: &str, expected_count: usize) -> BTreeMap<String, &'static str> {
+    let directory = Path::new(W3C).join(revision);
+    let manifest = load_manifest(revision, &directory);
     let (base, cases) = cases(&manifest);
     assert_eq!(cases.len(), expected_count);
     let mut results = BTreeMap::new();
@@ -460,4 +463,99 @@ async fn annotation_fixtures_reify_the_asserted_property_triple() {
         expected.canonicalize(CanonicalizationAlgorithm::Unstable);
         assert_eq!(graph, expected, "{file}");
     }
+}
+
+#[tokio::test]
+async fn writer_qualifies_all_pinned_positive_graphs() {
+    for (revision, positive_count) in [("rdf11", 126), ("rdf12", 29)] {
+        let directory = Path::new(W3C).join(revision);
+        let manifest = load_manifest(revision, &directory);
+        let (base, cases) = cases(&manifest);
+        let mut results = BTreeMap::new();
+        for case in cases {
+            let Some(reference) = case.expected else {
+                continue;
+            };
+            let mut expected = oxttl::NTriplesParser::new()
+                .for_slice(&load(&directory, base, reference))
+                .collect::<Result<Graph, _>>()
+                .unwrap();
+            let mut writer = if revision == "rdf12" {
+                rdf_xml_codec::Writer::new_rdf12(
+                    Vec::new(),
+                    NonZeroUsize::new(1024 * 1024).unwrap(),
+                )
+            } else {
+                rdf_xml_codec::Writer::new(Vec::new(), NonZeroUsize::new(1024 * 1024).unwrap())
+            };
+            let mut result = "match";
+            for triple in expected.iter() {
+                if let Err(error) = writer.write(&shared(triple.into_owned())).await {
+                    println!("{revision} {}: {error}", case.name);
+                    result = "write-error";
+                    break;
+                }
+            }
+            if result == "match" {
+                let xml = writer.finish().await.unwrap();
+                match actual(&xml, case.action).await {
+                    Ok(mut graph) => {
+                        graph.canonicalize(CanonicalizationAlgorithm::Unstable);
+                        expected.canonicalize(CanonicalizationAlgorithm::Unstable);
+                        if graph != expected {
+                            result = "mismatch";
+                        }
+                    }
+                    Err(error) => {
+                        println!("{revision} {}: {error}", case.name);
+                        result = "read-error";
+                    }
+                }
+            }
+            assert!(results.insert(case.name, result).is_none());
+        }
+        assert_eq!(results.len(), positive_count);
+        let failures: Vec<_> = results
+            .into_iter()
+            .filter(|(_, result)| *result != "match")
+            .collect();
+        assert!(failures.is_empty(), "{revision}: {failures:?}");
+    }
+}
+
+fn shared(triple: Triple) -> model::Triple {
+    let blank = |id: &BlankNode| {
+        model::BlankNodeId::try_new(model_iri("urn:w3c:writer"), id.as_str().to_owned()).unwrap()
+    };
+    let subject = match triple.subject {
+        NamedOrBlankNode::NamedNode(iri) => model::Subject::Iri(model_iri(iri.as_str())),
+        NamedOrBlankNode::BlankNode(id) => model::Subject::BlankNode(blank(&id)),
+    };
+    let object = match triple.object {
+        Term::NamedNode(iri) => model::Term::Iri(model_iri(iri.as_str())),
+        Term::BlankNode(id) => model::Term::BlankNode(blank(&id)),
+        Term::Triple(triple) => model::Term::Triple(Box::new(shared(*triple))),
+        Term::Literal(literal) => {
+            model::Term::Literal(if let Some(language) = literal.language() {
+                let language = model::LanguageTag::try_new(language.to_owned()).unwrap();
+                match literal.direction() {
+                    Some(BaseDirection::Ltr) => model::Literal::directional(
+                        literal.value(),
+                        language,
+                        model::BaseDirection::Ltr,
+                    ),
+                    Some(BaseDirection::Rtl) => model::Literal::directional(
+                        literal.value(),
+                        language,
+                        model::BaseDirection::Rtl,
+                    ),
+                    None => model::Literal::language_tagged(literal.value(), language),
+                }
+            } else {
+                model::Literal::typed(literal.value(), model_iri(literal.datatype().as_str()))
+                    .unwrap()
+            })
+        }
+    };
+    model::Triple::new(subject, model_iri(triple.predicate.as_str()), object)
 }
