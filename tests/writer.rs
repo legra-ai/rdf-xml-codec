@@ -235,3 +235,34 @@ async fn rdf12_writer_checks_triple_depth_before_emitting_bytes() {
             .contains("rdf:Description")
     );
 }
+
+#[tokio::test]
+async fn splits_predicates_into_legal_unicode_qnames() {
+    let mut writer = Writer::new(Vec::new(), bound(4096));
+    let triples = [
+        "https://example.org/42label",
+        "https://example.org/項目",
+        "https://example.org/%20property",
+        "https://example.org/%C3%A9name",
+    ]
+    .map(|predicate| {
+        Triple::new(
+            Subject::Iri(iri("urn:s")),
+            iri(predicate),
+            Term::Iri(iri("urn:o")),
+        )
+    });
+    for triple in &triples {
+        writer.write(triple).await.unwrap();
+    }
+    let output = writer.finish().await.unwrap();
+    let config = Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len()));
+    let mut actual = Vec::new();
+    read(output.as_slice(), &config, async |triple| {
+        actual.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(actual, triples);
+}

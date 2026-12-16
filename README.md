@@ -35,8 +35,7 @@ asserting the inner triple. A version that does not enable triple terms
 ignores these properties. The reader recognizes `rdf:annotation` and `rdf:annotationNodeID` on property
 elements and emits an `rdf:reifies` triple alongside each annotated assertion.
 It recognizes those attributes even without an explicit version declaration,
-as exercised by the pinned RDF 1.2 tests. Non-ASCII RDF element names remain
-outside the current reader. Unsupported constructs return an error. Use a distinct blank-node scope for each document. If parsing or the
+as exercised by the pinned RDF 1.2 tests. The reader accepts Unicode XML local names. Unsupported constructs return an error. Use a distinct blank-node scope for each document. If parsing or the
 consumer fails, triples already accepted by the
 consumer remain accepted. Use a transactional consumer for atomic ingestion.
 The first writer emits one bounded RDF/XML description per triple. It awaits
