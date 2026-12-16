@@ -368,3 +368,19 @@ _:tail <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999
     expected.canonicalize(CanonicalizationAlgorithm::Unstable);
     assert_eq!(graph, expected);
 }
+
+#[tokio::test]
+async fn rejects_invalid_rdf_names_and_conflicting_parse_type_attributes() {
+    let examples = [
+        include_bytes!("w3c/rdf11/rdfms-rdf-names-use/error-011.rdf").as_slice(),
+        include_bytes!("w3c/rdf11/rdfms-abouteach/error001.rdf").as_slice(),
+        include_bytes!("w3c/rdf11/rdfms-empty-property-elements/error001.rdf").as_slice(),
+        include_bytes!("w3c/rdf11/rdfms-syntax-incomplete/error002.rdf").as_slice(),
+    ];
+    for xml in examples {
+        assert!(matches!(
+            actual(xml, "https://example.org/root").await,
+            Err(Error::Syntax(_))
+        ));
+    }
+}
