@@ -304,3 +304,14 @@ async fn accepts_the_official_anonymous_container_case() {
     expected.canonicalize(CanonicalizationAlgorithm::Unstable);
     assert_eq!(graph, expected);
 }
+
+#[tokio::test]
+async fn resolves_node_ids_against_a_fragment_free_base() {
+    let xml = include_bytes!("w3c/rdf11/xmlbase/test013.rdf");
+    let document = "https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-xml/xmlbase/test013.rdf";
+    let expected = oxttl::NTriplesParser::new()
+        .for_slice(include_bytes!("w3c/rdf11/xmlbase/test013.nt"))
+        .collect::<Result<Graph, _>>()
+        .unwrap();
+    assert_eq!(actual(xml, document).await.unwrap(), expected);
+}

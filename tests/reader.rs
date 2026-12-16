@@ -617,3 +617,18 @@ async fn parse_type_collection_delivers_its_head_before_the_source_closes() {
     .await;
     assert!(saw_head.get());
 }
+
+#[tokio::test]
+async fn rejects_duplicate_resolved_node_ids() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xml:base="https://example.org/a">
+      <r:Description r:ID="same"/><r:Description xml:base="./a" r:ID="same"/>
+    </r:RDF>"#;
+    assert!(matches!(
+        read(xml.as_slice(), &config(xml.len()), async |_| Ok::<
+            _,
+            Infallible,
+        >(()))
+        .await,
+        Err(Error::Syntax("duplicate resolved rdf:ID"))
+    ));
+}

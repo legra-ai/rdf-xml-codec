@@ -1,6 +1,6 @@
 //! Bounded, asynchronous RDF/XML input.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::{Iri, IriRef};
@@ -69,6 +69,8 @@ pub enum Error<E> {
     Io(std::sync::Arc<std::io::Error>),
     #[error("document exceeds the {limit}-byte input budget")]
     InputLimit { limit: usize },
+    #[error("resolved rdf:ID values exceed the {limit}-byte document state budget")]
+    IdLimit { limit: usize },
     #[error("XML event exceeds the {limit}-byte input budget")]
     EventLimit { limit: usize },
     #[error("RDF/XML lexical literal exceeds the {limit}-byte budget")]
@@ -95,6 +97,7 @@ struct Attributes {
     language: Option<String>,
     about: Option<String>,
     node_id: Option<String>,
+    id: Option<String>,
     resource: Option<String>,
     datatype: Option<String>,
     parse_type: Option<String>,
@@ -165,6 +168,8 @@ where
     let mut frames = Vec::new();
     let mut root_found = false;
     let mut anonymous_nodes = 0_usize;
+    let mut node_ids = BTreeSet::new();
+    let mut id_bytes = 0;
     let mut declaration_seen = false;
 
     loop {
@@ -201,6 +206,7 @@ where
                 match frames.last_mut() {
                     None if namespace == RDF && local == "RDF" => {
                         if attrs.about.is_some()
+                            || attrs.id.is_some()
                             || attrs.node_id.is_some()
                             || attrs.resource.is_some()
                             || attrs.datatype.is_some()
@@ -211,7 +217,7 @@ where
                         }
                         let context = apply_context(
                             Context {
-                                base: config.base.clone(),
+                                base: fragment_free(&config.base)?,
                                 language: None,
                             },
                             &attrs,
@@ -236,7 +242,7 @@ where
                                 property.context.clone()
                             }
                             _ => Context {
-                                base: config.base.clone(),
+                                base: fragment_free(&config.base)?,
                                 language: None,
                             },
                         };
@@ -247,14 +253,34 @@ where
                         {
                             return Err(Error::Unsupported("node property attributes"));
                         }
-                        let subject = match (attrs.about.as_deref(), attrs.node_id.as_deref()) {
-                            (Some(about), None) => Subject::Iri(resolve(about, &context.base)?),
-                            (None, Some(id)) => Subject::BlankNode(blank(config, id)?),
-                            (None, None) => {
-                                Subject::BlankNode(fresh_blank(config, &mut anonymous_nodes)?)
-                            }
-                            (Some(_), Some(_)) => {
+                        let subject = if let Some(id) = attrs.id.as_deref() {
+                            if attrs.about.is_some() || attrs.node_id.is_some() {
                                 return Err(Error::Syntax("conflicting node identifiers"));
+                            }
+                            if !ncname(id) {
+                                return Err(Error::Syntax("invalid rdf:ID"));
+                            }
+                            let identity = resolve(&format!("#{id}"), &context.base)?;
+                            if node_ids.contains(&identity) {
+                                return Err(Error::Syntax("duplicate resolved rdf:ID"));
+                            }
+                            let length = identity.as_str().len();
+                            if length > limit - id_bytes {
+                                return Err(Error::IdLimit { limit });
+                            }
+                            id_bytes += length;
+                            node_ids.insert(identity.clone());
+                            Subject::Iri(identity)
+                        } else {
+                            match (attrs.about.as_deref(), attrs.node_id.as_deref()) {
+                                (Some(about), None) => Subject::Iri(resolve(about, &context.base)?),
+                                (None, Some(id)) => Subject::BlankNode(blank(config, id)?),
+                                (None, None) => {
+                                    Subject::BlankNode(fresh_blank(config, &mut anonymous_nodes)?)
+                                }
+                                (Some(_), Some(_)) => {
+                                    return Err(Error::Syntax("conflicting node identifiers"));
+                                }
                             }
                         };
                         if (namespace, local) != (RDF, "Description") {
@@ -326,6 +352,9 @@ where
                         subject,
                         members,
                     }) => {
+                        if attrs.id.is_some() {
+                            return Err(Error::Unsupported("property rdf:ID reification"));
+                        }
                         if attrs.about.is_some() {
                             return Err(Error::Unsupported("property rdf:about"));
                         }
@@ -631,6 +660,7 @@ fn attributes<E>(
                 match (namespace, local) {
                     (RDF, "about") => &mut result.about,
                     (RDF, "nodeID") => &mut result.node_id,
+                    (RDF, "ID") => &mut result.id,
                     (RDF, "resource") => &mut result.resource,
                     (RDF, "datatype") => &mut result.datatype,
                     (RDF, "parseType") => &mut result.parse_type,
@@ -639,8 +669,8 @@ fn attributes<E>(
                     }
                     (
                         RDF,
-                        "RDF" | "Description" | "ID" | "li" | "version" | "aboutEach"
-                        | "aboutEachPrefix" | "bagID",
+                        "RDF" | "Description" | "li" | "version" | "aboutEach" | "aboutEachPrefix"
+                        | "bagID",
                     ) => {
                         return Err(Error::Unsupported("reserved RDF attribute"));
                     }
@@ -680,6 +710,25 @@ fn expanded<'a, E>(
     Ok((namespace, local))
 }
 
+// XML 1.0 Fifth Edition NameStartChar and NameChar, excluding colon.
+fn ncname_start(c: char) -> bool {
+    matches!(c, 'A'..='Z' | '_' | 'a'..='z' | '\u{c0}'..='\u{d6}'
+        | '\u{d8}'..='\u{f6}' | '\u{f8}'..='\u{2ff}' | '\u{370}'..='\u{37d}'
+        | '\u{37f}'..='\u{1fff}' | '\u{200c}'..='\u{200d}' | '\u{2070}'..='\u{218f}'
+        | '\u{2c00}'..='\u{2fef}' | '\u{3001}'..='\u{d7ff}' | '\u{f900}'..='\u{fdcf}'
+        | '\u{fdf0}'..='\u{fffd}' | '\u{10000}'..='\u{effff}')
+}
+
+fn ncname(value: &str) -> bool {
+    let mut chars = value.chars();
+    chars.next().is_some_and(ncname_start)
+        && chars.all(|c| {
+            ncname_start(c)
+                || matches!(c, '-' | '.' | '0'..='9'
+            | '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}')
+        })
+}
+
 fn ascii_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
@@ -698,7 +747,8 @@ fn blank<E>(config: &Config, id: &str) -> Result<BlankNodeId, Error<E>> {
 
 fn apply_context<E>(mut context: Context, attributes: &Attributes) -> Result<Context, Error<E>> {
     if let Some(base) = &attributes.base {
-        context.base = resolve(base, &context.base)?;
+        let resolved = resolve(base, &context.base)?;
+        context.base = fragment_free(&resolved)?;
     }
     if let Some(language) = &attributes.language {
         context.language = if language.is_empty() {
@@ -715,6 +765,13 @@ fn apply_context<E>(mut context: Context, attributes: &Attributes) -> Result<Con
 
 fn iri<E>(text: String) -> Result<Iri<String>, Error<E>> {
     Iri::parse_owned(text).map_err(|_| Error::Syntax("invalid expanded IRI"))
+}
+
+fn fragment_free<E>(base: &Iri<String>) -> Result<Iri<String>, Error<E>> {
+    match base.as_str().split_once('#') {
+        Some((fragment_free, _)) => iri(fragment_free.to_owned()),
+        None => Ok(base.clone()),
+    }
 }
 
 fn resolve<E>(text: &str, base: &Iri<String>) -> Result<Iri<String>, Error<E>> {
