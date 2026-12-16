@@ -800,3 +800,98 @@ async fn reserved_triple_parse_type_keeps_its_version_gate() {
         }
     }
 }
+
+#[tokio::test]
+async fn rdf11_treats_parse_type_triple_as_an_xml_literal() {
+    use rdf_xml_codec::Syntax;
+
+    let xml = br#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:e:" rdf:about="urn:s">
+        <e:p rdf:parseType="Triple"><e:x e:y="value">text</e:x></e:p>
+        <e:q rdf:parseType="Literal"><e:x e:y="value">text</e:x></e:q>
+    </rdf:Description>"#;
+    let mut rdf11 = Vec::new();
+    read(
+        xml.as_slice(),
+        &config(4096).with_syntax(Syntax::Rdf11),
+        async |triple| {
+            rdf11.push(triple);
+            Ok::<_, Infallible>(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(rdf11.len(), 2);
+    assert_eq!(rdf11[0].predicate().as_str(), "urn:e:p");
+    assert_eq!(rdf11[1].predicate().as_str(), "urn:e:q");
+    assert_eq!(rdf11[0].object(), rdf11[1].object());
+    let Term::Literal(literal) = rdf11[0].object() else {
+        panic!("expected XML literal");
+    };
+    assert_eq!(
+        literal.metadata().datatype().as_str(),
+        "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral"
+    );
+    assert!(literal.lexical().contains("text"));
+
+    let mut default = Vec::new();
+    read(xml.as_slice(), &config(4096), async |triple| {
+        default.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(default, rdf11[1..]);
+}
+
+#[tokio::test]
+async fn rdf11_leaves_new_rdf_and_its_names_as_vocabulary() {
+    use rdf_xml_codec::Syntax;
+
+    let xml = br#"<rdf:version xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:e:" xmlns:its="http://www.w3.org/2005/11/its" rdf:about="urn:s" rdf:version="1.2" its:version="2.0" its:dir="rtl" xml:lang="en" rdf:annotation="urn:ann">
+        <e:p>value</e:p>
+        <e:q rdf:resource="urn:o" rdf:annotationNodeID="ordinary"/>
+    </rdf:version>"#;
+    let mut triples = Vec::new();
+    read(
+        xml.as_slice(),
+        &config(4096).with_syntax(Syntax::Rdf11),
+        async |triple| {
+            triples.push(triple);
+            Ok::<_, Infallible>(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 8);
+    let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let its = "http://www.w3.org/2005/11/its";
+    let named = |value: &str| Iri::parse_owned(value.to_owned()).unwrap();
+    assert!(triples.contains(&Triple::new(
+        Subject::Iri(named("urn:s")),
+        named(&format!("{rdf}type")),
+        Term::Iri(named(&format!("{rdf}version"))),
+    )));
+    let language = rdf_structural_model::LanguageTag::try_new("en".to_owned()).unwrap();
+    for (subject, predicate, lexical) in [
+        ("urn:s", format!("{rdf}version"), "1.2"),
+        ("urn:s", format!("{rdf}annotation"), "urn:ann"),
+        ("urn:s", format!("{its}dir"), "rtl"),
+        ("urn:s", format!("{its}version"), "2.0"),
+        ("urn:s", "urn:e:p".to_owned(), "value"),
+        ("urn:o", format!("{rdf}annotationNodeID"), "ordinary"),
+    ] {
+        assert!(triples.contains(&Triple::new(
+            Subject::Iri(named(subject)),
+            named(&predicate),
+            Term::Literal(rdf_structural_model::Literal::language_tagged(
+                lexical,
+                language.clone()
+            )),
+        )));
+    }
+    assert!(triples.contains(&Triple::new(
+        Subject::Iri(named("urn:s")),
+        named("urn:e:q"),
+        Term::Iri(named("urn:o")),
+    )));
+}
