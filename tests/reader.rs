@@ -51,7 +51,7 @@ async fn reads_typed_nodes_scoped_blanks_and_literals() {
 #[tokio::test]
 async fn refuses_unsupported_properties_and_bounds_document_bytes() {
     let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:">
-       <r:Description r:about="urn:x"><e:p r:parseType="Literal"/></r:Description>
+       <r:Description r:about="urn:x"><e:p r:parseType="Triple"/></r:Description>
     </r:RDF>"#;
     let sink = async |_triple: Triple| Ok::<_, Infallible>(());
     assert!(matches!(
@@ -630,5 +630,27 @@ async fn rejects_duplicate_resolved_node_ids() {
         >(()))
         .await,
         Err(Error::Syntax("duplicate resolved rdf:ID"))
+    ));
+}
+
+#[tokio::test]
+async fn xml_literal_obeys_depth_and_serialized_byte_limits() {
+    let xml = br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:example:">
+      <rdf:Description rdf:about="urn:s"><e:p rdf:parseType="Literal"><b/></e:p></rdf:Description>
+    </rdf:RDF>"#;
+    let sink =
+        async |_: Triple| -> Result<(), Infallible> { panic!("over-budget literal escaped") };
+    let limited = config(xml.len()).with_state_limits(
+        NonZeroUsize::new(1024).unwrap(),
+        NonZeroUsize::new(16).unwrap(),
+    );
+    assert!(matches!(
+        read(xml.as_slice(), &limited, sink).await,
+        Err(Error::LiteralLimit { limit: 16 })
+    ));
+    let limited = config(xml.len()).with_max_depth(NonZeroUsize::new(3).unwrap());
+    assert!(matches!(
+        read(xml.as_slice(), &limited, sink).await,
+        Err(Error::DepthLimit { limit: 3 })
     ));
 }

@@ -19,6 +19,7 @@ const XML: &str = "http://www.w3.org/XML/1998/namespace";
 const READ_AHEAD_BYTES: usize = 8192;
 
 mod event_input;
+mod xml_literal;
 use event_input::EventInput;
 
 /// The document's blank node scope, initial base, and byte budget.
@@ -113,6 +114,7 @@ enum Frame {
     },
     Property(Box<Property>),
     Collection(Box<Collection>),
+    XmlLiteral(Box<XmlLiteral>),
 }
 
 struct Property {
@@ -125,6 +127,13 @@ struct Property {
     text: String,
     nested_node: bool,
     attributes: BTreeMap<String, String>,
+}
+
+struct XmlLiteral {
+    subject: Subject,
+    predicate: Iri<String>,
+    reification: Option<Iri<String>>,
+    fragment: xml_literal::Fragment,
 }
 
 struct Collection {
@@ -191,6 +200,31 @@ where
             quick_xml::Error::Io(error) => Error::Io(error),
             error => Error::Xml(error),
         })?;
+        let remaining_depth = config.max_depth.saturating_sub(frames.len());
+        if let Some(Frame::XmlLiteral(literal)) = frames.last_mut() {
+            if literal.fragment.consume(
+                event,
+                reader.resolver(),
+                config.max_literal_bytes,
+                remaining_depth,
+                config.max_depth,
+            )? {
+                let Some(Frame::XmlLiteral(literal)) = frames.pop() else {
+                    unreachable!("XML literal frame is active");
+                };
+                let object =
+                    Literal::typed(literal.fragment.text, iri(format!("{RDF}XMLLiteral"))?)
+                        .map_err(|_| Error::Syntax("invalid XML literal datatype"))?;
+                emit_statement(
+                    Triple::new(literal.subject, literal.predicate, Term::Literal(object)),
+                    literal.reification,
+                    &mut sink,
+                )
+                .await?;
+            }
+            buffer.clear();
+            continue;
+        }
         match event {
             Event::Start(element) => {
                 if frames.len() == config.max_depth {
@@ -338,6 +372,9 @@ where
                         });
                         root_found = true;
                     }
+                    Some(Frame::XmlLiteral(_)) => {
+                        unreachable!("XML literal events are handled separately")
+                    }
                     Some(Frame::Node {
                         context,
                         subject,
@@ -394,10 +431,18 @@ where
                                     _ => "conflicting attributes on parseType property",
                                 }));
                             }
-                            if !matches!(parse_type, "Resource" | "Collection") {
+                            if !matches!(parse_type, "Resource" | "Collection" | "Literal") {
                                 return Err(Error::Unsupported("rdf:parseType value"));
                             }
-                            if parse_type == "Collection" {
+                            if parse_type == "Literal" {
+                                let subject = subject.clone();
+                                frames.push(Frame::XmlLiteral(Box::new(XmlLiteral {
+                                    subject,
+                                    predicate,
+                                    reification,
+                                    fragment: xml_literal::Fragment::default(),
+                                })));
+                            } else if parse_type == "Collection" {
                                 let subject = subject.clone();
                                 frames.push(Frame::Collection(Box::new(Collection {
                                     reification,

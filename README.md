@@ -22,9 +22,11 @@ uses it as the subject of the contained properties. With
 `rdf:parseType="Collection"`, the reader emits lists in node order and
 retains one tail cell per open list.
 
-Reification, XML literals, non-ASCII
-XML names, and RDF 1.2 extensions remain outside the current reader. Unsupported constructs return an
-error. Use a distinct blank-node scope for each document. If parsing or the
+The reader serializes `rdf:parseType="Literal"` content as bounded
+`rdf:XMLLiteral` lexical forms with in-scope namespace bindings. This follows
+the namespace-preserving serialization in the [RDF 1.1 syntax guidance](https://www.w3.org/TR/rdf11-xml/#parseTypeLiteralPropertyElt).
+Non-ASCII RDF element names and RDF 1.2 extensions remain outside the current
+reader. Unsupported constructs return an error. Use a distinct blank-node scope for each document. If parsing or the
 consumer fails, triples already accepted by the
 consumer remain accepted. Use a transactional consumer for atomic ingestion.
 The first writer emits one bounded RDF/XML description per triple. It awaits
