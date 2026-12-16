@@ -25,8 +25,11 @@ retains one tail cell per open list.
 The reader serializes `rdf:parseType="Literal"` content as bounded
 `rdf:XMLLiteral` lexical forms with in-scope namespace bindings. This follows
 the namespace-preserving serialization in the [RDF 1.1 syntax guidance](https://www.w3.org/TR/rdf11-xml/#parseTypeLiteralPropertyElt).
-Non-ASCII RDF element names and RDF 1.2 extensions remain outside the current
-reader. Unsupported constructs return an error. Use a distinct blank-node scope for each document. If parsing or the
+The reader supports directional language-tagged literals using inherited
+`rdf:version` and `its:dir` for property text and attributes. Direction is
+enabled by `1.2` or `1.2-basic` and requires a language tag.
+Non-ASCII RDF element names, RDF 1.2 triple terms, and annotations remain
+outside the current reader. Unsupported constructs return an error. Use a distinct blank-node scope for each document. If parsing or the
 consumer fails, triples already accepted by the
 consumer remain accepted. Use a transactional consumer for atomic ingestion.
 The first writer emits one bounded RDF/XML description per triple. It awaits

@@ -395,3 +395,19 @@ async fn xml_literal_carries_in_scope_namespaces_into_the_lexical_form() {
     let document = "https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-xml/xml-canon/test002.rdf";
     assert_eq!(actual(xml, document).await.unwrap(), expected);
 }
+
+#[tokio::test]
+async fn directional_literal_fixtures_match_graphs() {
+    let base = "https://w3c.github.io/rdf-tests/rdf/rdf12/rdf-xml/eval/";
+    let dir = Path::new(W3C).join("rdf12");
+    for index in 1..=6 {
+        let file = format!("rdf12-xml-dir-{index:02}");
+        let document = format!("{base}{file}.rdf");
+        let xml = load(&dir, base, &document);
+        let expected = oxttl::NTriplesParser::new()
+            .for_slice(&load(&dir, base, &format!("{base}{file}.nt")))
+            .collect::<Result<Graph, _>>()
+            .unwrap();
+        assert_eq!(actual(&xml, &document).await.unwrap(), expected, "{file}");
+    }
+}

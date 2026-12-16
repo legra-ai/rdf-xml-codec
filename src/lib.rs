@@ -7,7 +7,9 @@ use iri_rfc3987::{Iri, IriRef};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{NamespaceResolver, QName, ResolveResult};
 use quick_xml::{NsReader, XmlVersion};
-use rdf_structural_model::{BlankNodeId, LanguageTag, Literal, Subject, Term, Triple};
+use rdf_structural_model::{
+    BaseDirection, BlankNodeId, LanguageTag, Literal, Subject, Term, Triple,
+};
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
 
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -15,6 +17,7 @@ const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
 const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
 const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const ITS: &str = "http://www.w3.org/2005/11/its";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 const READ_AHEAD_BYTES: usize = 8192;
 
@@ -90,12 +93,17 @@ pub enum Error<E> {
 struct Context {
     base: Iri<String>,
     language: Option<LanguageTag>,
+    rdf12: bool,
+    direction: Option<BaseDirection>,
 }
 
 #[derive(Default)]
 struct Attributes {
     base: Option<String>,
     language: Option<String>,
+    rdf_version: Option<String>,
+    direction: Option<String>,
+    its_version: Option<String>,
     about: Option<String>,
     node_id: Option<String>,
     id: Option<String>,
@@ -255,6 +263,8 @@ where
                             Context {
                                 base: fragment_free(&config.base)?,
                                 language: None,
+                                rdf12: false,
+                                direction: None,
                             },
                             &attrs,
                         )?;
@@ -280,6 +290,8 @@ where
                             _ => Context {
                                 base: fragment_free(&config.base)?,
                                 language: None,
+                                rdf12: false,
+                                direction: None,
                             },
                         };
                         let context = apply_context(inherited, &attrs)?;
@@ -519,17 +531,14 @@ where
                     emit_statement(link, collection.reification, &mut sink).await?;
                 }
                 Some(Frame::Property(p)) => {
-                    let object = match (p.object, p.datatype, &p.context.language) {
-                        (Some(object), _, _) if p.text.is_empty() => object,
-                        (Some(_), _, _) => return Err(Error::Syntax("text in resource property")),
-                        (None, Some(datatype), _) => Term::Literal(
+                    let object = match (p.object, p.datatype) {
+                        (Some(object), _) if p.text.is_empty() => object,
+                        (Some(_), _) => return Err(Error::Syntax("text in resource property")),
+                        (None, Some(datatype)) => Term::Literal(
                             Literal::typed(p.text, datatype)
                                 .map_err(|_| Error::Syntax("invalid typed literal"))?,
                         ),
-                        (None, None, Some(language)) => {
-                            Term::Literal(Literal::language_tagged(p.text, language.clone()))
-                        }
-                        (None, None, None) => Term::Literal(Literal::string(p.text)),
+                        (None, None) => Term::Literal(p.context.string(p.text)),
                     };
                     if !p.attributes.is_empty() {
                         let subject = match &object {
@@ -661,10 +670,7 @@ where
                     limit: max_literal_bytes,
                 });
             }
-            Term::Literal(match &context.language {
-                Some(language) => Literal::language_tagged(value, language.clone()),
-                None => Literal::string(value),
-            })
+            Term::Literal(context.string(value))
         };
         sink(Triple::new(subject.clone(), iri(predicate)?, object))
             .await
@@ -715,9 +721,9 @@ fn attributes<E>(
                     (RDF, "annotation" | "annotationNodeID") => {
                         return Err(Error::Unsupported("RDF 1.2 annotation attributes"));
                     }
-                    (RDF, "version") => {
-                        return Err(Error::Unsupported("RDF 1.2 version attribute"));
-                    }
+                    (RDF, "version") => &mut result.rdf_version,
+                    (ITS, "dir") => &mut result.direction,
+                    (ITS, "version") => &mut result.its_version,
                     (
                         RDF,
                         "RDF" | "Description" | "li" | "aboutEach" | "aboutEachPrefix" | "bagID",
@@ -795,7 +801,43 @@ fn blank<E>(config: &Config, id: &str) -> Result<BlankNodeId, Error<E>> {
         .map_err(|_| Error::Syntax("invalid blank node label"))
 }
 
+impl Context {
+    fn string(&self, value: String) -> Literal {
+        match (&self.language, self.direction.filter(|_| self.rdf12)) {
+            (Some(language), Some(direction)) => {
+                Literal::directional(value, language.clone(), direction)
+            }
+            (Some(language), None) => Literal::language_tagged(value, language.clone()),
+            (None, _) => Literal::string(value),
+        }
+    }
+}
+
 fn apply_context<E>(mut context: Context, attributes: &Attributes) -> Result<Context, Error<E>> {
+    if let Some(version) = attributes.rdf_version.as_deref() {
+        context.rdf12 = match version {
+            "1.0" | "1.1" => false,
+            "1.2" | "1.2-basic" => true,
+            _ => return Err(Error::Unsupported("RDF version")),
+        };
+    }
+    if let Some(version) = attributes.its_version.as_deref()
+        && version != "2.0"
+        && context.rdf12
+    {
+        return Err(Error::Unsupported("ITS version"));
+    }
+    if let Some(direction) = attributes.direction.as_deref()
+        && context.rdf12
+    {
+        context.direction = match direction {
+            "ltr" => Some(BaseDirection::Ltr),
+            "rtl" => Some(BaseDirection::Rtl),
+            "" => None,
+            _ => return Err(Error::Syntax("invalid ITS direction")),
+        };
+    }
+
     if let Some(base) = &attributes.base {
         let resolved = resolve(base, &context.base)?;
         context.base = fragment_free(&resolved)?;

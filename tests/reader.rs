@@ -654,3 +654,34 @@ async fn xml_literal_obeys_depth_and_serialized_byte_limits() {
         Err(Error::DepthLimit { limit: 3 })
     ));
 }
+
+#[tokio::test]
+async fn direction_requires_an_enabled_version_and_a_valid_value() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:e:" xmlns:i="http://www.w3.org/2005/11/its" xml:lang="en" i:dir="rtl">
+      <r:Description r:about="urn:s" r:version="1.2"><e:p>a</e:p><e:q i:dir="ltr">b</e:q><e:r i:dir="invalid">c</e:r></r:Description>
+    </r:RDF>"#;
+    let mut objects = Vec::new();
+    let result = read(xml.as_slice(), &config(xml.len()), async |triple| {
+        objects.push(triple.object().clone());
+        Ok::<_, Infallible>(())
+    })
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Syntax("invalid ITS direction"))
+    ));
+    let [Term::Literal(first), Term::Literal(second)] = objects.as_slice() else {
+        panic!("expected the two preceding literal events");
+    };
+    assert!(matches!(
+        first.metadata().facets(),
+        rdf_structural_model::LiteralFacets::Language(_)
+    ));
+    assert!(matches!(
+        second.metadata().facets(),
+        rdf_structural_model::LiteralFacets::Directional {
+            direction: rdf_structural_model::BaseDirection::Ltr,
+            ..
+        }
+    ));
+}
