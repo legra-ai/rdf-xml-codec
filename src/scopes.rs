@@ -1,16 +1,14 @@
 //! In-scope XML namespace declarations, held as typed prefix maps.
 
-use std::borrow::Cow;
-
 use iri_namespace::{
     ExpansionError, NameSyntax, PrefixBinding, PrefixLabel, PrefixMap, RedeclarationPolicy,
 };
 use iri_rfc3987::Iri;
-use quick_xml::XmlVersion;
 use quick_xml::events::BytesStart;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::name::{PrefixDeclaration, QName};
 
+use crate::local_entities::LocalEntities;
 use crate::terms::check_text;
 use crate::xml_name::{ExpandedName, QualifiedName, XmlName};
 use crate::{Error, XML};
@@ -25,8 +23,13 @@ struct NamespaceDeclaration {
 }
 
 impl NamespaceDeclaration {
-    fn parse(prefix: PrefixDeclaration<'_>, raw: &str) -> Result<Self, Error> {
-        let namespace = normalize_namespace(raw)?;
+    fn parse(
+        prefix: PrefixDeclaration<'_>,
+        attr: &Attribute<'_>,
+        entities: &LocalEntities,
+    ) -> Result<Self, Error> {
+        let namespace = entities.normalize(attr)?;
+        check_text(&namespace)?;
         let is_xml = prefix == PrefixDeclaration::Named("xml");
         if is_xml != (namespace == XML)
             || prefix == PrefixDeclaration::Named("xmlns")
@@ -97,14 +100,18 @@ impl NamespaceScopes {
     }
 
     /// Enter an element, applying its namespace declarations.
-    pub(crate) fn enter(&mut self, element: &BytesStart<'_>) -> Result<(), Error> {
+    pub(crate) fn enter(
+        &mut self,
+        element: &BytesStart<'_>,
+        entities: &LocalEntities,
+    ) -> Result<(), Error> {
         self.depth += 1;
         // bounded: the declarations of one start tag, capped by the per-event input budget.
         let mut declarations = Vec::new();
         for attr in element.attributes() {
             let attr = attr.map_err(|_| Error::Syntax("invalid attribute"))?;
             if let Some(prefix) = attr.key.as_namespace_binding() {
-                declarations.push(NamespaceDeclaration::parse(prefix, &attr.value)?);
+                declarations.push(NamespaceDeclaration::parse(prefix, &attr, entities)?);
             }
         }
         if declarations.is_empty() {
@@ -204,15 +211,4 @@ impl NamespaceScopes {
             })?;
         Ok(ExpandedName::expanded(iri, local))
     }
-}
-
-/// Normalize a namespace attribute value and check its XML characters.
-pub(crate) fn normalize_namespace(raw: &str) -> Result<Cow<'_, str>, Error> {
-    let namespace = Attribute {
-        key: QName("xmlns"),
-        value: Cow::Borrowed(raw),
-    }
-    .normalized_value(XmlVersion::Explicit1_0)?;
-    check_text(&namespace)?;
-    Ok(namespace)
 }

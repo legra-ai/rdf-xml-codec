@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use quick_xml::XmlVersion;
 use quick_xml::events::BytesStart;
 
+use crate::local_entities::LocalEntities;
 use crate::scopes::NamespaceScopes;
 use crate::terms::check_text;
 use crate::xml_name::QualifiedName;
@@ -35,6 +35,7 @@ impl Attributes {
         scopes: &NamespaceScopes,
         element: &BytesStart<'_>,
         syntax: Syntax,
+        entities: &LocalEntities,
     ) -> Result<Self, Error> {
         let mut result = Self::default();
         for attr in element.attributes() {
@@ -42,7 +43,7 @@ impl Attributes {
             if attr.key.as_namespace_binding().is_some() {
                 continue;
             }
-            let value = attr.normalized_value(XmlVersion::Explicit1_0)?;
+            let value = entities.normalize(&attr)?;
             check_text(&value)?;
             let name = QualifiedName::parse(attr.key)?;
             let destination = match (name.prefix(), name.local()) {

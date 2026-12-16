@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 
+use crate::local_entities::LocalEntities;
 use crate::scopes::NamespaceScopes;
 use crate::terms::check_text;
 use crate::xml_name::{QualifiedName, XmlName};
@@ -43,6 +43,7 @@ impl Fragment {
         limit: usize,
         remaining_depth: usize,
         depth_limit: usize,
+        entities: &LocalEntities,
     ) -> Result<bool, Error> {
         match event {
             Event::Start(start) => {
@@ -55,7 +56,7 @@ impl Fragment {
                 for attr in start.attributes() {
                     let attr = attr.map_err(|_| Error::Syntax("invalid XML literal attribute"))?;
                     let name = QualifiedName::parse(attr.key)?;
-                    let value = attr.normalized_value(XmlVersion::Explicit1_0)?;
+                    let value = entities.normalize(&attr)?;
                     check_text(&value)?;
                     if attr.key.as_namespace_binding().is_some() {
                         continue;
