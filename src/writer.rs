@@ -6,7 +6,7 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, LiteralFacets, Subject, Term, Triple};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::{RDF, XML, ncname_char, ncname_start};
+use crate::{RDF, Syntax, XML, ncname_char, ncname_start, reserved_rdf_name};
 
 const START: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n";
 const START_RDF12: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:its=\"http://www.w3.org/2005/11/its\" rdf:version=\"1.2\" its:version=\"2.0\">\n";
@@ -129,7 +129,8 @@ impl Fragment {
         if predicate.len() > self.limit - self.bytes.len() {
             return Err(WriteError::FragmentLimit { limit: self.limit });
         }
-        let (namespace, local) = predicate_name(predicate)?;
+        let syntax = if rdf12 { Syntax::Rdf12 } else { Syntax::Rdf11 };
+        let (namespace, local) = predicate_name(predicate, syntax)?;
         self.put("<rdf:Description")?;
         match triple.subject() {
             Subject::Iri(iri) => self.attr("rdf:about", iri.as_str())?,
@@ -243,22 +244,9 @@ impl Fragment {
     }
 }
 
-fn predicate_name(iri: &str) -> Result<(&str, &str), WriteError> {
+fn predicate_name(iri: &str, syntax: Syntax) -> Result<(&str, &str), WriteError> {
     if let Some(local) = iri.strip_prefix(RDF)
-        && matches!(
-            local,
-            "li" | "RDF"
-                | "Description"
-                | "ID"
-                | "about"
-                | "parseType"
-                | "resource"
-                | "nodeID"
-                | "datatype"
-                | "aboutEach"
-                | "aboutEachPrefix"
-                | "bagID"
-        )
+        && (matches!(local, "li" | "Description") || reserved_rdf_name(local, syntax))
     {
         return Err(WriteError::Unsupported("reserved RDF predicate name"));
     }

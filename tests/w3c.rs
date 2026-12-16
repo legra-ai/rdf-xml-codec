@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use iri_rfc3987::Iri;
 use oxrdf::{
@@ -201,22 +201,58 @@ fn load_manifest(revision: &str, directory: &Path) -> Graph {
         .collect::<Result<Graph, _>>()
         .unwrap()
 }
+struct FixtureSuite {
+    directory: PathBuf,
+    overlay: PathBuf,
+    overlay_manifest: bool,
+    overlay_results: &'static [&'static str],
+}
+
+impl FixtureSuite {
+    fn new(revision: &str, current: bool) -> Self {
+        Self {
+            directory: Path::new(W3C).join(revision),
+            overlay: Path::new(W3C).join("5a757a5").join(revision),
+            overlay_manifest: current && revision == "rdf12",
+            overlay_results: match (current, revision) {
+                (true, "rdf11") => &["xml-canon/test001.nt", "xml-canon/test002.nt"],
+                (true, "rdf12") => &["rdf12-xml-an-13.nt", "rdf12-xml-an-14.nt"],
+                _ => &[],
+            },
+        }
+    }
+
+    fn manifest(&self, revision: &str) -> Graph {
+        load_manifest(
+            revision,
+            if self.overlay_manifest {
+                &self.overlay
+            } else {
+                &self.directory
+            },
+        )
+    }
+
+    fn expected(&self, base: &str, iri: &str) -> Vec<u8> {
+        let directory = if self
+            .overlay_results
+            .contains(&iri.strip_prefix(base).unwrap())
+        {
+            &self.overlay
+        } else {
+            &self.directory
+        };
+        load(directory, base, iri)
+    }
+}
+
 async fn qualify(
     revision: &str,
     expected_count: usize,
     current: bool,
 ) -> BTreeMap<String, &'static str> {
-    let directory = Path::new(W3C).join(revision);
-    let overlay = Path::new(W3C).join("5a757a5").join(revision);
-    let (manifest_directory, changed_results): (&Path, &[&str]) = match (current, revision) {
-        (true, "rdf11") => (
-            &directory,
-            &["xml-canon/test001.nt", "xml-canon/test002.nt"],
-        ),
-        (true, "rdf12") => (&overlay, &["rdf12-xml-an-13.nt", "rdf12-xml-an-14.nt"]),
-        _ => (&directory, &[]),
-    };
-    let manifest = load_manifest(revision, manifest_directory);
+    let suite = FixtureSuite::new(revision, current);
+    let manifest = suite.manifest(revision);
     let literals = if current {
         XmlLiteralMode::ExclusiveCanonical
     } else {
@@ -226,15 +262,10 @@ async fn qualify(
     assert_eq!(cases.len(), expected_count);
     let mut results = BTreeMap::new();
     for case in cases {
-        let xml = load(&directory, base, case.action);
+        let xml = load(&suite.directory, base, case.action);
         let reference = case.expected.map(|iri| {
-            let expected_dir = if changed_results.contains(&iri.strip_prefix(base).unwrap()) {
-                &overlay
-            } else {
-                &directory
-            };
             oxttl::NTriplesParser::new()
-                .for_slice(&load(expected_dir, base, iri))
+                .for_slice(&suite.expected(base, iri))
                 .collect::<Result<Graph, _>>()
                 .unwrap_or_else(|e| panic!("reference {} is invalid: {e}", case.name))
         });
@@ -522,9 +553,28 @@ async fn annotation_fixtures_reify_the_asserted_property_triple() {
 
 #[tokio::test]
 async fn writer_qualifies_all_pinned_positive_graphs() {
+    qualify_writer(false).await;
+}
+
+#[tokio::test]
+async fn writer_qualifies_current_canonical_positive_graphs() {
+    qualify_writer(true).await;
+}
+
+async fn qualify_writer(current: bool) {
     for (revision, positive_count) in [("rdf11", 126), ("rdf12", 29)] {
-        let directory = Path::new(W3C).join(revision);
-        let manifest = load_manifest(revision, &directory);
+        let suite = FixtureSuite::new(revision, current);
+        let manifest = suite.manifest(revision);
+        let syntax = if revision == "rdf12" {
+            Syntax::Rdf12
+        } else {
+            Syntax::Rdf11
+        };
+        let literals = if current {
+            XmlLiteralMode::ExclusiveCanonical
+        } else {
+            XmlLiteralMode::PreserveNamespaces
+        };
         let (base, cases) = cases(&manifest);
         let mut results = BTreeMap::new();
         for case in cases {
@@ -532,7 +582,7 @@ async fn writer_qualifies_all_pinned_positive_graphs() {
                 continue;
             };
             let mut expected = oxttl::NTriplesParser::new()
-                .for_slice(&load(&directory, base, reference))
+                .for_slice(&suite.expected(base, reference))
                 .collect::<Result<Graph, _>>()
                 .unwrap();
             let mut writer = if revision == "rdf12" {
@@ -553,7 +603,7 @@ async fn writer_qualifies_all_pinned_positive_graphs() {
             }
             if result == "match" {
                 let xml = writer.finish().await.unwrap();
-                match actual(&xml, case.action).await {
+                match actual_with_options(&xml, case.action, syntax, literals).await {
                     Ok(mut graph) => {
                         graph.canonicalize(CanonicalizationAlgorithm::Unstable);
                         expected.canonicalize(CanonicalizationAlgorithm::Unstable);

@@ -65,8 +65,11 @@ language and direction survive. The RDF 1.2 writer also emits nested-node `rdf:p
 using the same grammar as the pinned reader fixtures. It allows up to 30
 nested triple terms so its output fits the default reader depth budget.
 
-The reader expands `rdf:li` to numbered RDF container predicates with a
-counter scoped to the containing node. The [W3C qualification inventory](tests/w3c/SOURCE.md)
+The reader identifies RDF/XML syntax by the expanded IRI of a node,
+property, or attribute, independent of the namespace and local-name split.
+It expands `rdf:li` to numbered RDF container predicates with a counter
+scoped to the containing node. RDF 1.2 reserves `rdf:version` for syntax.
+The RDF 1.1 reader and writer support it as an ordinary predicate. The [W3C qualification inventory](tests/w3c/SOURCE.md)
 records 197 executed manifest entries across RDF 1.1 and the RDF 1.2
 additions. The same 197 entries also pass at the later W3C fixture revision
 with exclusive canonical serialization enabled, including four revised

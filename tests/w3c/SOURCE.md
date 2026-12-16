@@ -72,5 +72,9 @@ RDF 1.1 cases use `Syntax::Rdf11`, and the 31 RDF 1.2 additions use
 The writer regression starts from each positive manifest's expected N-Triples
 graph using the independent test parser. It constructs shared RDF terms,
 writes them through the version-specific RDF/XML writer, and compares the
-decoded output graph up to blank-node renaming. It covers all 126 RDF 1.1
-and 29 RDF 1.2 positive graphs. The negative fixtures exercise reader syntax.
+decoded output graph up to blank-node renaming. Both the older namespace-
+preserving baseline and the later exclusive canonical baseline compare all
+126 RDF 1.1 and 29 RDF 1.2 positive graphs, including exact XML literal lexical
+terms in annotations and reification. The reader uses the matching grammar
+and literal mode for each comparison. The negative fixtures exercise reader
+syntax.

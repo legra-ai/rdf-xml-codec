@@ -307,7 +307,8 @@ where
                 let resolver = reader.resolver();
                 let (namespace, local) = resolver.resolve_element(element.name());
                 let (namespace, local) = expanded(namespace, local.as_ref())?;
-                let namespace = namespace.as_ref();
+                let name = format!("{namespace}{local}");
+                let rdf_name = name.strip_prefix(RDF);
                 let attrs = attributes(resolver, &element, config.syntax)?;
                 if frames.is_empty() && root_found {
                     return Err(Error::Syntax("expected exactly one document element"));
@@ -320,7 +321,7 @@ where
                     ));
                 }
                 match frames.last_mut() {
-                    None if namespace == RDF && local == "RDF" => {
+                    None if rdf_name == Some("RDF") => {
                         if attrs.about.is_some()
                             || attrs.id.is_some()
                             || attrs.node_id.is_some()
@@ -401,29 +402,16 @@ where
                                 }
                             }
                         };
-                        if (namespace, local) != (RDF, "Description") {
-                            if namespace == RDF
-                                && (matches!(
-                                    local,
-                                    "RDF"
-                                        | "ID"
-                                        | "about"
-                                        | "parseType"
-                                        | "resource"
-                                        | "nodeID"
-                                        | "datatype"
-                                        | "li"
-                                        | "aboutEach"
-                                        | "aboutEachPrefix"
-                                        | "bagID"
-                                ) || (config.syntax == Syntax::Rdf12 && local == "version"))
-                            {
+                        if rdf_name != Some("Description") {
+                            if rdf_name.is_some_and(|name| {
+                                name == "li" || reserved_rdf_name(name, config.syntax)
+                            }) {
                                 return Err(Error::Syntax("reserved RDF node name"));
                             }
                             let triple = Triple::new(
                                 subject.clone(),
                                 iri(RDF_TYPE.to_owned())?,
-                                Term::Iri(iri(format!("{namespace}{local}"))?),
+                                Term::Iri(iri(name)?),
                             );
                             sink.emit(triple).await?;
                         }
@@ -478,22 +466,9 @@ where
                         if attrs.about.is_some() {
                             return Err(Error::Syntax("property rdf:about"));
                         }
-                        if namespace == RDF
-                            && matches!(
-                                local,
-                                "RDF"
-                                    | "Description"
-                                    | "ID"
-                                    | "about"
-                                    | "parseType"
-                                    | "resource"
-                                    | "nodeID"
-                                    | "datatype"
-                                    | "aboutEach"
-                                    | "aboutEachPrefix"
-                                    | "bagID"
-                            )
-                        {
+                        if rdf_name.is_some_and(|name| {
+                            name == "Description" || reserved_rdf_name(name, config.syntax)
+                        }) {
                             return Err(Error::Syntax("reserved RDF property name"));
                         }
                         let context = apply_context(context.clone(), &attrs)?;
@@ -523,13 +498,13 @@ where
                             reification,
                             annotation,
                         };
-                        let predicate = if (namespace, local) == (RDF, "li") {
+                        let predicate = if rdf_name == Some("li") {
                             // Every list item consumes document bytes. The input
                             // budget bounds the number of increments by usize::MAX.
                             *members += 1;
                             iri(format!("{RDF}_{members}"))?
                         } else {
-                            iri(format!("{namespace}{local}"))?
+                            iri(name)?
                         };
                         if let Some(parse_type) = attrs.parse_type.as_deref() {
                             if attrs.resource.is_some()
@@ -860,28 +835,29 @@ fn attributes<E>(
                     continue;
                 }
                 let (namespace, local) = expanded(namespace, local)?;
-                match (namespace.as_ref(), local) {
-                    (RDF, "about") => &mut result.about,
-                    (RDF, "nodeID") => &mut result.node_id,
-                    (RDF, "ID") => &mut result.id,
-                    (RDF, "resource") => &mut result.resource,
-                    (RDF, "datatype") => &mut result.datatype,
-                    (RDF, "parseType") => &mut result.parse_type,
-                    (RDF, "annotation") if syntax == Syntax::Rdf12 => &mut result.annotation,
-                    (RDF, "annotationNodeID") if syntax == Syntax::Rdf12 => {
+                let predicate = format!("{namespace}{local}");
+                match (predicate.strip_prefix(RDF), namespace.as_ref(), local) {
+                    (Some("about"), _, _) => &mut result.about,
+                    (Some("nodeID"), _, _) => &mut result.node_id,
+                    (Some("ID"), _, _) => &mut result.id,
+                    (Some("resource"), _, _) => &mut result.resource,
+                    (Some("datatype"), _, _) => &mut result.datatype,
+                    (Some("parseType"), _, _) => &mut result.parse_type,
+                    (Some("annotation"), _, _) if syntax == Syntax::Rdf12 => &mut result.annotation,
+                    (Some("annotationNodeID"), _, _) if syntax == Syntax::Rdf12 => {
                         &mut result.annotation_node_id
                     }
-                    (RDF, "version") if syntax == Syntax::Rdf12 => &mut result.rdf_version,
-                    (ITS, "dir") if syntax == Syntax::Rdf12 => &mut result.direction,
-                    (ITS, "version") if syntax == Syntax::Rdf12 => &mut result.its_version,
-                    (
-                        RDF,
-                        "RDF" | "Description" | "li" | "aboutEach" | "aboutEachPrefix" | "bagID",
-                    ) => {
+                    (Some("version"), _, _) if syntax == Syntax::Rdf12 => &mut result.rdf_version,
+                    (_, ITS, "dir") if syntax == Syntax::Rdf12 => &mut result.direction,
+                    (_, ITS, "version") if syntax == Syntax::Rdf12 => &mut result.its_version,
+                    (Some(name), _, _)
+                        if name == "li"
+                            || name == "Description"
+                            || reserved_rdf_name(name, syntax) =>
+                    {
                         return Err(Error::Syntax("reserved RDF attribute"));
                     }
-                    (namespace, local) => {
-                        let predicate = format!("{namespace}{local}");
+                    _ => {
                         if result
                             .properties
                             .insert(predicate, value.into_owned())
@@ -899,6 +875,22 @@ fn attributes<E>(
         }
     }
     Ok(result)
+}
+
+fn reserved_rdf_name(name: &str, syntax: Syntax) -> bool {
+    matches!(
+        name,
+        "RDF"
+            | "ID"
+            | "about"
+            | "parseType"
+            | "resource"
+            | "nodeID"
+            | "datatype"
+            | "aboutEach"
+            | "aboutEachPrefix"
+            | "bagID"
+    ) || (syntax == Syntax::Rdf12 && name == "version")
 }
 
 fn expanded<'a, E>(
