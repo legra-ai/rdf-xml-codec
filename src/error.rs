@@ -21,6 +21,8 @@ pub enum Error {
     DepthLimit { limit: usize },
     #[error("unsupported RDF/XML construct: {0}")]
     Unsupported(&'static str),
+    #[error("invalid RDF/XML qualified name: {0}")]
+    Name(#[from] iri_namespace::ExpansionError),
     #[error("invalid RDF/XML: {0}")]
     Syntax(&'static str),
     #[error("the reader already failed and yields no further triples")]

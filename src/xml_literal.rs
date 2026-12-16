@@ -4,10 +4,10 @@ use std::collections::HashSet;
 
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
-use quick_xml::name::{NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 
-use crate::attributes::{ncname, normalize_namespace, validate_namespace};
+use crate::scopes::NamespaceScopes;
 use crate::terms::check_text;
+use crate::xml_name::{QualifiedName, XmlName};
 use crate::{Error, XmlLiteralMode};
 
 #[derive(Default)]
@@ -39,7 +39,7 @@ impl Fragment {
     pub(crate) fn consume(
         &mut self,
         event: Event<'_>,
-        resolver: &NamespaceResolver,
+        scopes: &NamespaceScopes,
         limit: usize,
         remaining_depth: usize,
         depth_limit: usize,
@@ -49,33 +49,24 @@ impl Fragment {
                 if self.depth == remaining_depth {
                     return Err(Error::DepthLimit { limit: depth_limit });
                 }
-                check_name(start.name())?;
-                if matches!(
-                    resolver.resolve_element(start.name()).0,
-                    ResolveResult::Unknown(_)
-                ) {
-                    return Err(Error::Syntax("undeclared XML literal prefix"));
-                }
+                scopes.element(start.name())?;
                 // bounded: the attributes of one start tag, capped by the per-event input budget.
                 let mut names = HashSet::new();
                 for attr in start.attributes() {
                     let attr = attr.map_err(|_| Error::Syntax("invalid XML literal attribute"))?;
-                    check_name(attr.key)?;
+                    let name = QualifiedName::parse(attr.key)?;
                     let value = attr.normalized_value(XmlVersion::Explicit1_0)?;
                     check_text(&value)?;
-                    if let Some(prefix) = attr.key.as_namespace_binding() {
-                        validate_namespace(prefix, &attr.value)?;
+                    if attr.key.as_namespace_binding().is_some() {
                         continue;
                     }
-                    let (namespace, local) = resolver.resolve_attribute(attr.key);
-                    let namespace = match namespace {
-                        ResolveResult::Unknown(_) => {
-                            return Err(Error::Syntax("undeclared XML literal attribute prefix"));
+                    let expanded = match scopes.attribute(name)? {
+                        XmlName::Qualified(name) => {
+                            (Some(name.namespace().to_owned()), name.local().to_owned())
                         }
-                        ResolveResult::Unbound => None,
-                        ResolveResult::Bound(namespace) => Some(normalize_namespace(namespace.0)?),
+                        XmlName::Unqualified(local) => (None, local.to_owned()),
                     };
-                    if !names.insert((namespace, local.as_ref().to_owned())) {
+                    if !names.insert(expanded) {
                         return Err(Error::Syntax("duplicate expanded XML literal attribute"));
                     }
                 }
@@ -85,21 +76,15 @@ impl Fragment {
                     limit,
                 )?;
                 if self.depth == 0 {
-                    for (prefix, namespace) in resolver.bindings() {
-                        if resolver
-                            .bindings_of(resolver.level())
-                            .any(|(declared, _)| declared == prefix)
-                        {
-                            continue;
-                        }
+                    for binding in scopes.inherited() {
                         self.push(" xmlns", limit)?;
-                        if let PrefixDeclaration::Named(prefix) = prefix {
+                        if !binding.label().is_default() {
                             self.push(":", limit)?;
-                            self.push(prefix, limit)?;
+                            self.push(binding.label().as_str(), limit)?;
                         }
                         self.push("=\"", limit)?;
-                        let normalized = normalize_namespace(namespace.0)?;
-                        self.push(&quick_xml::escape::escape(normalized), limit)?;
+                        let namespace = binding.namespace().as_str();
+                        self.push(&quick_xml::escape::escape(namespace), limit)?;
                         self.push("\"", limit)?;
                     }
                 }
@@ -166,17 +151,5 @@ impl Fragment {
         }
         self.text.push_str(text);
         Ok(())
-    }
-}
-
-fn check_name(name: QName<'_>) -> Result<(), Error> {
-    let valid = match name.as_ref().split_once(':') {
-        Some((prefix, local)) => ncname(prefix) && ncname(local),
-        None => ncname(name.as_ref()),
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(Error::Syntax("invalid XML literal qualified name"))
     }
 }

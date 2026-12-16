@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
+use iri_namespace::LocalGrammar;
 use iri_rfc3987::{Iri, IriRef};
 use rdf_structural_model::{BlankNodeId, Subject, Term};
 
-use crate::attributes::ncname;
 use crate::{Config, Error};
 
 pub(crate) fn subject_term(subject: &Subject) -> Term {
@@ -25,7 +25,7 @@ pub(crate) fn fresh_blank(config: &Config, counter: &mut usize) -> Result<BlankN
 }
 
 pub(crate) fn blank(config: &Config, id: &str) -> Result<BlankNodeId, Error> {
-    if !ncname(id) {
+    if LocalGrammar::NcName.validate(id).is_err() {
         return Err(Error::Syntax("invalid rdf:nodeID"));
     }
     BlankNodeId::try_new(config.scope.clone(), id.to_owned())
@@ -89,7 +89,7 @@ impl IdRegistry {
     }
 
     pub(crate) fn register(&mut self, id: &str, base: &Iri<String>) -> Result<Iri<String>, Error> {
-        if !ncname(id) {
+        if LocalGrammar::NcName.validate(id).is_err() {
             return Err(Error::Syntax("invalid rdf:ID"));
         }
         let identity = resolve(&format!("#{id}"), base)?;

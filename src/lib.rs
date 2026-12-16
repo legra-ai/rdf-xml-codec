@@ -20,9 +20,11 @@ mod error;
 mod event_input;
 mod frame;
 mod reader;
+mod scopes;
 mod terms;
 mod writer;
 mod xml_literal;
+mod xml_name;
 
 pub use config::{Config, Syntax, XmlLiteralMode};
 pub use error::Error;

@@ -1,0 +1,150 @@
+//! Namespace scoping and QName handling of the reader and writer.
+
+mod common;
+
+use common::{read_all, read_first};
+
+use std::num::NonZeroUsize;
+
+use iri_namespace::ExpansionError;
+use iri_rfc3987::Iri;
+use rdf_structural_model::{Literal, Subject, Term, Triple};
+use rdf_xml_codec::{Config, Error, WriteError, Writer};
+
+fn iri(text: &str) -> Iri<String> {
+    Iri::parse_owned(text.into()).unwrap()
+}
+
+fn config(bytes: usize) -> Config {
+    Config::new(
+        iri("urn:scope"),
+        iri("https://example.org/a/"),
+        NonZeroUsize::new(bytes).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn namespace_redeclarations_end_with_their_element() {
+    let xml = br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:outer:" xmlns="urn:default:">
+      <Thing rdf:about="urn:s"><e:p xmlns:e="urn:inner:">x</e:p><e:p>y</e:p></Thing>
+    </rdf:RDF>"#;
+    let triples = read_all(xml.as_slice(), &config(4096)).await.unwrap();
+    let predicates: Vec<_> = triples.iter().map(|t| t.predicate().as_str()).collect();
+    assert_eq!(
+        predicates,
+        [
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+            "urn:inner:p",
+            "urn:outer:p"
+        ]
+    );
+    assert_eq!(triples[0].object(), &Term::Iri(iri("urn:default:Thing")));
+}
+
+#[tokio::test]
+async fn an_undeclared_default_namespace_leaves_names_unqualified() {
+    let xml =
+        br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="urn:default:">
+      <Thing xmlns="" rdf:about="urn:s"/>
+    </rdf:RDF>"#;
+    let result = read_first(xml.as_slice(), &config(4096)).await;
+    assert!(matches!(
+        result,
+        Err(Error::Syntax("expected a namespace-qualified name"))
+    ));
+}
+
+#[tokio::test]
+async fn undeclared_and_reserved_prefixes_are_refused() {
+    let undeclared = br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+      <u:Thing rdf:about="urn:s"/>
+    </rdf:RDF>"#;
+    assert!(matches!(
+        read_first(undeclared.as_slice(), &config(4096)).await,
+        Err(Error::Syntax("undeclared namespace prefix"))
+    ));
+    let reserved =
+        br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmlx="urn:x:">
+      <xmlx:Thing rdf:about="urn:s"/>
+    </rdf:RDF>"#;
+    assert!(matches!(
+        read_first(reserved.as_slice(), &config(4096)).await,
+        Err(Error::Name(ExpansionError::PrefixNotUsable { .. }))
+    ));
+}
+
+#[tokio::test]
+async fn invalid_local_names_are_refused() {
+    let xml =
+        br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:e:">
+      <e:a:b rdf:about="urn:s"/>
+    </rdf:RDF>"#;
+    assert!(matches!(
+        read_first(xml.as_slice(), &config(4096)).await,
+        Err(Error::Syntax("invalid XML qualified name"))
+    ));
+}
+
+#[tokio::test]
+async fn xml_literals_declare_inherited_bindings_not_redeclared_at_their_root() {
+    let xml = br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:e:" xmlns:f="urn:f:">
+      <rdf:Description rdf:about="urn:s"><e:p rdf:parseType="Literal"><f:x xmlns:e="urn:other:"/></e:p></rdf:Description>
+    </rdf:RDF>"#;
+    let triples = read_all(xml.as_slice(), &config(4096)).await.unwrap();
+    let Term::Literal(literal) = triples[0].object() else {
+        panic!("expected an XML literal")
+    };
+    assert_eq!(
+        literal.lexical(),
+        r#"<f:x xmlns:e="urn:other:" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:f="urn:f:"></f:x>"#
+    );
+}
+
+async fn written(triple: &Triple) -> Result<String, WriteError> {
+    let mut writer = Writer::new(Vec::new(), NonZeroUsize::new(4096).unwrap());
+    writer.write(triple).await?;
+    Ok(String::from_utf8(writer.finish().await?).unwrap())
+}
+
+#[tokio::test]
+async fn rdf_predicates_use_the_document_prefix() {
+    let triple = Triple::new(
+        Subject::Iri(iri("urn:s")),
+        iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#value"),
+        Term::Literal(Literal::string("v")),
+    );
+    let xml = written(&triple).await.unwrap();
+    assert!(xml.contains("<rdf:value rdf:datatype="));
+    assert!(!xml.contains("xmlns:p="));
+    let read = read_all(xml.as_bytes(), &config(xml.len())).await.unwrap();
+    assert_eq!(read, [triple]);
+}
+
+#[tokio::test]
+async fn other_predicates_declare_a_fresh_namespace() {
+    let triple = Triple::new(
+        Subject::Iri(iri("urn:s")),
+        iri("https://example.org/vocab#name"),
+        Term::Iri(iri("urn:o")),
+    );
+    let xml = written(&triple).await.unwrap();
+    assert!(xml.contains(r#"<p:name xmlns:p="https://example.org/vocab#" rdf:resource="urn:o"/>"#));
+}
+
+#[tokio::test]
+async fn predicates_without_an_element_name_are_typed_errors() {
+    for predicate in ["https://example.org/123", "https://example.org/vocab#"] {
+        let triple = Triple::new(
+            Subject::Iri(iri("urn:s")),
+            iri(predicate),
+            Term::Iri(iri("urn:o")),
+        );
+        let mut writer = Writer::new(Vec::new(), NonZeroUsize::new(4096).unwrap());
+        let error = writer.write(&triple).await.unwrap_err();
+        assert!(
+            matches!(&error, WriteError::UnwritablePredicate { predicate: p } if p == predicate)
+        );
+        let xml = String::from_utf8(writer.finish().await.unwrap()).unwrap();
+        assert!(!xml.contains("Description"));
+    }
+}
