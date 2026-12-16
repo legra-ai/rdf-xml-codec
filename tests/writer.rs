@@ -122,3 +122,46 @@ async fn io_failure_is_fatal_and_preserves_the_error() {
         Err(WriteError::Stopped)
     ));
 }
+
+#[tokio::test]
+async fn rdf12_writer_round_trips_directional_literals() {
+    use rdf_structural_model::{BaseDirection, LanguageTag};
+
+    let triple = Triple::new(
+        Subject::Iri(iri("urn:s")),
+        iri("urn:p"),
+        Term::Literal(Literal::directional(
+            "hello <world>",
+            LanguageTag::try_new("en".to_owned()).unwrap(),
+            BaseDirection::Rtl,
+        )),
+    );
+    let mut writer = Writer::new(Vec::new(), bound(4096));
+    assert!(matches!(
+        writer.write(&triple).await,
+        Err(WriteError::Unsupported("directional literal"))
+    ));
+    let output = writer.finish().await.unwrap();
+    assert!(
+        !std::str::from_utf8(&output)
+            .unwrap()
+            .contains("rdf:version")
+    );
+
+    let mut writer = Writer::new_rdf12(Vec::new(), bound(4096));
+    writer.write(&triple).await.unwrap();
+    let output = writer.finish().await.unwrap();
+    let xml = std::str::from_utf8(&output).unwrap();
+    assert!(xml.contains("rdf:version=\"1.2\""));
+    assert!(xml.contains("its:version=\"2.0\""));
+    assert!(xml.contains("its:dir=\"rtl\""));
+    let config = Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len()));
+    let mut statements = Vec::new();
+    read(output.as_slice(), &config, async |statement| {
+        statements.push(statement);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(statements, [triple]);
+}

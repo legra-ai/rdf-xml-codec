@@ -24,3 +24,17 @@ against their expected graphs.
 | RDF 1.2 additions | 31 | 29 | 2 | 0 | 0 |
 
 There are no graph mismatches or unexpected acceptances at this baseline.
+
+## RDF 1.2 draft comparison
+
+The writer's directional-literal regression follows the 10 December 2026
+Working Draft. It checks the RDF version declaration, the ITS version
+declaration, and the preserved language and direction after reading the
+output. This behavior follows [section 2.8](https://www.w3.org/TR/2026/WD-rdf12-xml-20261210/#section-syntax-direction).
+
+The pinned triple-term inputs place a node element inside
+`rdf:parseType="Triple"`. [Example 22](https://www.w3.org/TR/2026/WD-rdf12-xml-20261210/#section-Syntax-triple-terms)
+uses that form. [Section 6.2.19](https://www.w3.org/TR/2026/WD-rdf12-xml-20261210/#parseTypeTriplePropertyElt)
+instead names a property-element list and describes a synthetic enclosing node.
+The reader tests qualify the pinned node-element form. A property-list form
+defined by a later draft would need its own expected-graph fixtures.
