@@ -1,12 +1,15 @@
 [package]
 name = "rdf-xml-codec"
-version = "0.0.0"
+version = "0.0.1"
 edition = "2024"
 rust-version = "1.99.1"
 description = "Streaming RDF/XML codec"
 repository = "https://github.com/legra-ai/rdf-xml-codec"
 license = "Apache-2.0"
-publish = false
+readme = "README.md"
+keywords = ["rdf", "rdf-xml", "xml", "semantic-web", "linked-data"]
+categories = ["parser-implementations", "encoding"]
+include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
 
 [dependencies]
 thiserror = "2"
