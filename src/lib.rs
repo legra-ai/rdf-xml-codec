@@ -344,7 +344,7 @@ where
                         members,
                     }) => {
                         if attrs.about.is_some() {
-                            return Err(Error::Unsupported("property rdf:about"));
+                            return Err(Error::Syntax("property rdf:about"));
                         }
                         if namespace == RDF
                             && matches!(
@@ -362,7 +362,7 @@ where
                                     | "bagID"
                             )
                         {
-                            return Err(Error::Unsupported("reserved RDF property name"));
+                            return Err(Error::Syntax("reserved RDF property name"));
                         }
                         let context = apply_context(context.clone(), &attrs)?;
                         let reification = attrs
@@ -381,20 +381,21 @@ where
                             iri(format!("{namespace}{local}"))?
                         };
                         if let Some(parse_type) = attrs.parse_type.as_deref() {
-                            if !matches!(parse_type, "Resource" | "Collection") {
-                                return Err(Error::Unsupported("rdf:parseType value"));
-                            }
                             if attrs.resource.is_some()
                                 || attrs.node_id.is_some()
                                 || attrs.datatype.is_some()
                                 || !attrs.properties.is_empty()
                             {
-                                let reason = if parse_type == "Resource" {
-                                    "conflicting attributes on parseType Resource"
-                                } else {
-                                    "conflicting attributes on parseType Collection"
-                                };
-                                return Err(Error::Syntax(reason));
+                                return Err(Error::Syntax(match parse_type {
+                                    "Resource" => "conflicting attributes on parseType Resource",
+                                    "Collection" => {
+                                        "conflicting attributes on parseType Collection"
+                                    }
+                                    _ => "conflicting attributes on parseType property",
+                                }));
+                            }
+                            if !matches!(parse_type, "Resource" | "Collection") {
+                                return Err(Error::Unsupported("rdf:parseType value"));
                             }
                             if parse_type == "Collection" {
                                 let subject = subject.clone();
@@ -669,12 +670,14 @@ fn attributes<E>(
                     (RDF, "annotation" | "annotationNodeID") => {
                         return Err(Error::Unsupported("RDF 1.2 annotation attributes"));
                     }
+                    (RDF, "version") => {
+                        return Err(Error::Unsupported("RDF 1.2 version attribute"));
+                    }
                     (
                         RDF,
-                        "RDF" | "Description" | "li" | "version" | "aboutEach" | "aboutEachPrefix"
-                        | "bagID",
+                        "RDF" | "Description" | "li" | "aboutEach" | "aboutEachPrefix" | "bagID",
                     ) => {
-                        return Err(Error::Unsupported("reserved RDF attribute"));
+                        return Err(Error::Syntax("reserved RDF attribute"));
                     }
                     (namespace, local) => {
                         let predicate = format!("{namespace}{local}");
@@ -740,8 +743,8 @@ fn ascii_name(name: &str) -> bool {
 }
 
 fn blank<E>(config: &Config, id: &str) -> Result<BlankNodeId, Error<E>> {
-    if !ascii_name(id) {
-        return Err(Error::Unsupported("non-ASCII or malformed rdf:nodeID"));
+    if !ncname(id) {
+        return Err(Error::Syntax("invalid rdf:nodeID"));
     }
     BlankNodeId::try_new(config.scope.clone(), id.to_owned())
         .map_err(|_| Error::Syntax("invalid blank node label"))
