@@ -6,15 +6,31 @@ use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 
-use crate::{Error, check_text, ncname, normalize_namespace, validate_namespace};
+use crate::{Error, XmlLiteralMode, check_text, ncname, normalize_namespace, validate_namespace};
 
 #[derive(Default)]
 pub(crate) struct Fragment {
-    pub(crate) text: String,
+    text: String,
     depth: usize,
 }
 
 impl Fragment {
+    pub(crate) fn finish<E>(self, mode: XmlLiteralMode, limit: usize) -> Result<String, Error<E>> {
+        match mode {
+            XmlLiteralMode::PreserveNamespaces => Ok(self.text),
+            XmlLiteralMode::ExclusiveCanonical => {
+                // The event collector has already made inherited bindings
+                // explicit at fragment roots. The shared helper needs only
+                // that self-contained fragment and its default prefix list.
+                let canonical = rdf_reasoning::Rdf11XmlCanonicalForm::canonicalize(&self.text)?;
+                if canonical.as_str().len() > limit {
+                    return Err(Error::LiteralLimit { limit });
+                }
+                Ok(canonical.as_str().to_owned())
+            }
+        }
+    }
+
     /// Returns true at the enclosing RDF property end element.
     pub(crate) fn consume<E>(
         &mut self,
