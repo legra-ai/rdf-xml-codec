@@ -11,7 +11,7 @@ use oxrdf::{
     NamedOrBlankNodeRef, Term, TermRef, Triple, dataset::CanonicalizationAlgorithm, vocab::rdf,
 };
 use rdf_structural_model as model;
-use rdf_xml_codec::{Config, Error, Syntax};
+use rdf_xml_codec::{Config, Error, Syntax, XmlLiteralMode};
 
 const W3C: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/w3c");
 const MF: &str = "http://www.w3.org/2001/sw/DataAccess/tests/test-manifest#";
@@ -66,20 +66,22 @@ fn model_iri(iri: &str) -> Iri<String> {
 // Production input is streamed. These small fixture graphs are collected only
 // to compare RDF sets up to a consistent renaming of blank nodes.
 async fn actual(xml: &[u8], base: &str) -> Result<Graph, Error<Infallible>> {
-    actual_with_syntax(xml, base, Syntax::Rdf12).await
+    actual_with_options(xml, base, Syntax::Rdf12, XmlLiteralMode::PreserveNamespaces).await
 }
 
-async fn actual_with_syntax(
+async fn actual_with_options(
     xml: &[u8],
     base: &str,
     syntax: Syntax,
+    literals: XmlLiteralMode,
 ) -> Result<Graph, Error<Infallible>> {
     let cfg = Config::new(
         model_iri("urn:w3c:scope"),
         model_iri(base),
         NonZeroUsize::new(8 * 1024 * 1024).unwrap(),
     )
-    .with_syntax(syntax);
+    .with_syntax(syntax)
+    .with_xml_literals(literals);
     let mut graph = Graph::new();
     rdf_xml_codec::read(xml, &cfg, async |triple| {
         graph.insert(&convert(triple));
@@ -199,17 +201,40 @@ fn load_manifest(revision: &str, directory: &Path) -> Graph {
         .collect::<Result<Graph, _>>()
         .unwrap()
 }
-async fn qualify(revision: &str, expected_count: usize) -> BTreeMap<String, &'static str> {
+async fn qualify(
+    revision: &str,
+    expected_count: usize,
+    current: bool,
+) -> BTreeMap<String, &'static str> {
     let directory = Path::new(W3C).join(revision);
-    let manifest = load_manifest(revision, &directory);
+    let overlay = Path::new(W3C).join("5a757a5").join(revision);
+    let (manifest_directory, changed_results): (&Path, &[&str]) = match (current, revision) {
+        (true, "rdf11") => (
+            &directory,
+            &["xml-canon/test001.nt", "xml-canon/test002.nt"],
+        ),
+        (true, "rdf12") => (&overlay, &["rdf12-xml-an-13.nt", "rdf12-xml-an-14.nt"]),
+        _ => (&directory, &[]),
+    };
+    let manifest = load_manifest(revision, manifest_directory);
+    let literals = if current {
+        XmlLiteralMode::ExclusiveCanonical
+    } else {
+        XmlLiteralMode::PreserveNamespaces
+    };
     let (base, cases) = cases(&manifest);
     assert_eq!(cases.len(), expected_count);
     let mut results = BTreeMap::new();
     for case in cases {
         let xml = load(&directory, base, case.action);
         let reference = case.expected.map(|iri| {
+            let expected_dir = if changed_results.contains(&iri.strip_prefix(base).unwrap()) {
+                &overlay
+            } else {
+                &directory
+            };
             oxttl::NTriplesParser::new()
-                .for_slice(&load(&directory, base, iri))
+                .for_slice(&load(expected_dir, base, iri))
                 .collect::<Result<Graph, _>>()
                 .unwrap_or_else(|e| panic!("reference {} is invalid: {e}", case.name))
         });
@@ -219,7 +244,7 @@ async fn qualify(revision: &str, expected_count: usize) -> BTreeMap<String, &'st
             Syntax::Rdf12
         };
         let result = match (
-            actual_with_syntax(&xml, case.action, syntax).await,
+            actual_with_options(&xml, case.action, syntax, literals).await,
             reference,
         ) {
             (Ok(mut actual), Some(mut expected)) => {
@@ -252,7 +277,7 @@ async fn qualify(revision: &str, expected_count: usize) -> BTreeMap<String, &'st
 async fn qualifies_pinned_manifests() {
     let mut changes = Vec::new();
     for (revision, count) in [("rdf11", 166), ("rdf12", 31)] {
-        let results = qualify(revision, count).await;
+        let results = qualify(revision, count, false).await;
         let observed: String = results
             .iter()
             .map(|(name, status)| format!("{name}\t{status}\n"))
@@ -265,6 +290,19 @@ async fn qualifies_pinned_manifests() {
         }
     }
     assert!(changes.is_empty(), "fixture outcomes changed: {changes:?}");
+}
+
+#[tokio::test]
+async fn qualifies_current_manifests_with_exclusive_canonical_literals() {
+    let mut unexpected = Vec::new();
+    for (revision, count) in [("rdf11", 166), ("rdf12", 31)] {
+        for (name, result) in qualify(revision, count, true).await {
+            if !matches!(result, "match" | "expected-reject") {
+                unexpected.push((revision, name, result));
+            }
+        }
+    }
+    assert_eq!(unexpected, [], "unexpected current outcomes");
 }
 
 #[tokio::test]

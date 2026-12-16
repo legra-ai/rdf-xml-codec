@@ -25,6 +25,30 @@ against their expected graphs.
 
 There are no graph mismatches or unexpected acceptances at this baseline.
 
+## Exclusive canonical XML literals
+
+The reader also runs all 197 cases using the later W3C revision
+[5a757a566e106f930935714f77ed818a96070d16](https://github.com/w3c/rdf-tests/tree/5a757a566e106f930935714f77ed818a96070d16).
+An archive comparison covered all 372 files in the two original fixture
+directories. The overlay contains the five files whose bytes differ.
+The RDF 1.2 evaluation manifest has metadata edits. The remaining four
+files change XML-literal lexical values in RDF 1.1 `xml-canon-test001` and
+`xml-canon-test002`, and RDF 1.2 `rdf12-xml-an-13` and `rdf12-xml-an-14`.
+All four expected graphs omit the unused inherited namespace declarations,
+including inside reified objects and triple terms.
+
+With the default serialization the later fixture set has exactly those four
+graph mismatches. With exclusive canonical serialization, the RDF 1.1
+suite has 126 matches and 40 expected rejections. The RDF 1.2 suite has
+29 matches and two expected rejections.
+
+The lexical serialization guidance in [RDF/XML 1.1 §7.2.17](https://www.w3.org/TR/rdf-syntax-grammar/#parseTypeLiteralPropertyElt)
+and [RDF/XML 1.2 §6.2.17](https://www.w3.org/TR/2026/WD-rdf12-xml-20261210/#parseTypeLiteralPropertyElt)
+is non-normative. The exclusive serialization option uses the shared
+`rdf-reasoning` XML 1.0 operation. This qualifies the four changed fixture
+lexical expectations without making exclusive canonicalization mandatory
+for all RDF/XML readers or using canonical bytes as XMLLiteral DOM identity.
+
 ## RDF 1.2 draft comparison
 
 The writer's directional-literal regression follows the 10 December 2026

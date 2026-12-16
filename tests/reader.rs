@@ -895,3 +895,81 @@ async fn rdf11_leaves_new_rdf_and_its_names_as_vocabulary() {
         Term::Iri(named("urn:o")),
     )));
 }
+
+#[tokio::test]
+async fn canonical_literals_keep_visible_bindings_and_leave_explicit_datatypes_alone() {
+    use rdf_xml_codec::XmlLiteralMode;
+
+    let input = br#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:" xmlns:u="urn:used:" rdf:about="urn:s">
+      <e:p rdf:parseType="Literal"><u:x z="1" u:a="2"><!--keep--><![CDATA[<]]></u:x></e:p>
+      <e:q rdf:datatype="http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral">&lt;br/&gt;</e:q>
+    </rdf:Description>"#;
+    let mut triples = Vec::new();
+    read(
+        input.as_slice(),
+        &config(4096).with_xml_literals(XmlLiteralMode::ExclusiveCanonical),
+        async |triple| {
+            triples.push(triple);
+            Ok::<_, Infallible>(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(triples.len(), 2);
+    for (triple, lexical) in triples.iter().zip([
+        r#"<u:x xmlns:u="urn:used:" z="1" u:a="2"><!--keep-->&lt;</u:x>"#,
+        "<br/>",
+    ]) {
+        let Term::Literal(literal) = triple.object() else {
+            panic!("expected XML literal")
+        };
+        assert_eq!(literal.lexical(), lexical);
+    }
+}
+
+#[tokio::test]
+async fn canonical_output_obeys_the_literal_budget_before_emission() {
+    use rdf_xml_codec::XmlLiteralMode;
+
+    let quote_payload = "\"".repeat(120);
+    let input = format!(
+        r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:" rdf:about="urn:s">
+      <e:p rdf:parseType="Literal"><x attr='{quote_payload}'/></e:p>
+    </rdf:Description>"#
+    );
+    let config = config(4096).with_state_limits(
+        NonZeroUsize::new(1024).unwrap(),
+        NonZeroUsize::new(256).unwrap(),
+    );
+    read(input.as_bytes(), &config, async |_| Ok::<_, Infallible>(()))
+        .await
+        .unwrap();
+    let result = read(
+        input.as_bytes(),
+        &config.with_xml_literals(XmlLiteralMode::ExclusiveCanonical),
+        async |_| Err("oversized canonical literal reached the sink"),
+    )
+    .await;
+    assert!(matches!(result, Err(Error::LiteralLimit { limit: 256 })));
+}
+
+#[tokio::test]
+async fn canonical_namespace_refusal_is_reported_before_emission() {
+    use rdf_xml_codec::XmlLiteralMode;
+
+    let input = br#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:" rdf:about="urn:s">
+      <e:p rdf:parseType="Literal"><x xmlns:u="relative"><u:y/></x></e:p>
+    </rdf:Description>"#;
+    let result = read(
+        input.as_slice(),
+        &config(4096).with_xml_literals(XmlLiteralMode::ExclusiveCanonical),
+        async |_| Err("uncanonicalized literal reached the sink"),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::XmlCanonical(
+            rdf_reasoning::RdfXmlCanonicalError::RelativeNamespace
+        ))
+    ));
+}

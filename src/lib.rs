@@ -34,6 +34,16 @@ pub enum Syntax {
     Rdf12,
 }
 
+/// Lexical serialization of RDF/XML parse-type literals.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum XmlLiteralMode {
+    /// Serialize the fragment with its inherited namespace bindings.
+    #[default]
+    PreserveNamespaces,
+    /// Apply exclusive XML 1.0 canonicalization with comments and an empty prefix list.
+    ExclusiveCanonical,
+}
+
 /// The document's blank node scope, initial base, and byte budget.
 pub struct Config {
     scope: Iri<String>,
@@ -43,6 +53,7 @@ pub struct Config {
     max_literal_bytes: usize,
     max_depth: usize,
     syntax: Syntax,
+    xml_literals: XmlLiteralMode,
 }
 
 impl Config {
@@ -55,11 +66,18 @@ impl Config {
             max_literal_bytes: 1024 * 1024,
             max_depth: 64,
             syntax: Syntax::Rdf12,
+            xml_literals: XmlLiteralMode::PreserveNamespaces,
         }
     }
     /// Select the grammar. By default RDF 1.2 extension rules apply.
     pub const fn with_syntax(mut self, syntax: Syntax) -> Self {
         self.syntax = syntax;
+        self
+    }
+
+    /// Select the lexical serialization of parse-type XML literals.
+    pub const fn with_xml_literals(mut self, mode: XmlLiteralMode) -> Self {
+        self.xml_literals = mode;
         self
     }
 
@@ -96,6 +114,8 @@ pub enum Error<E> {
     EventLimit { limit: usize },
     #[error("RDF/XML lexical literal exceeds the {limit}-byte budget")]
     LiteralLimit { limit: usize },
+    #[error("RDF/XML literal canonicalization failed: {0}")]
+    XmlCanonical(#[from] rdf_reasoning::RdfXmlCanonicalError),
     #[error("RDF/XML input exceeds the {limit}-element nesting budget")]
     DepthLimit { limit: usize },
     #[error("unsupported RDF/XML construct: {0}")]
@@ -262,9 +282,11 @@ where
                     buffer.clear();
                     continue;
                 }
-                let object =
-                    Literal::typed(literal.fragment.text, iri(format!("{RDF}XMLLiteral"))?)
-                        .map_err(|_| Error::Syntax("invalid XML literal datatype"))?;
+                let lexical = literal
+                    .fragment
+                    .finish(config.xml_literals, config.max_literal_bytes)?;
+                let object = Literal::typed(lexical, iri(format!("{RDF}XMLLiteral"))?)
+                    .map_err(|_| Error::Syntax("invalid XML literal datatype"))?;
                 emit_statement(
                     Triple::new(literal.subject, literal.predicate, Term::Literal(object)),
                     literal.identity,

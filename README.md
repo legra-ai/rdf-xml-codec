@@ -24,6 +24,13 @@ retains one tail cell per open list.
 
 The reader serializes `rdf:parseType="Literal"` and unrecognized parseType values as bounded `rdf:XMLLiteral` lexical forms with in-scope namespace bindings. This follows
 the namespace-preserving serialization in the [RDF 1.1 syntax guidance](https://www.w3.org/TR/rdf11-xml/#parseTypeLiteralPropertyElt).
+Select `Config::with_xml_literals(XmlLiteralMode::ExclusiveCanonical)` to
+produce exclusive XML 1.0 canonical bytes with comments and an empty
+inclusive-prefix list. Both grammar versions can use this mode. It applies
+to parse-type content and can change the literal's lexical identity.
+Explicitly typed literal text retains its spelling. The reader checks the
+configured literal budget for the collected fragment and canonical output.
+The shared canonicalizer imposes its own input, depth, and node limits.
 The reader supports directional language-tagged literals using inherited
 `rdf:version` and `its:dir` for property text and attributes. Direction is
 enabled by `1.2` or `1.2-basic` and requires a language tag.
@@ -60,8 +67,10 @@ nested triple terms so its output fits the default reader depth budget.
 
 The reader expands `rdf:li` to numbered RDF container predicates with a
 counter scoped to the containing node. The [W3C qualification inventory](tests/w3c/SOURCE.md)
-records 197 executed manifest entries across RDF 1.1 and the RDF 1.2 additions,
-including the currently unsupported cases and unexpected rejections.
+records 197 executed manifest entries across RDF 1.1 and the RDF 1.2
+additions. The same 197 entries also pass at the later W3C fixture revision
+with exclusive canonical serialization enabled, including four revised
+XML-literal graph expectations.
 
 ## Standards and conformance targets
 
