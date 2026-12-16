@@ -698,3 +698,37 @@ async fn refuses_conflicting_annotations_before_emitting_the_property() {
         Err(Error::Syntax("conflicting RDF annotation identifiers"))
     ));
 }
+
+#[tokio::test]
+async fn aliases_collide_after_normalizing_namespace_references() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:x="urn:ns:a&amp;b:" xmlns:y="urn:ns:a&#38;b:">
+        <r:Description r:about="urn:s" x:p="one" y:p="two"/>
+    </r:RDF>"#;
+    let sink =
+        async |_: Triple| -> Result<(), Infallible> { panic!("ambiguous statement escaped") };
+    assert!(matches!(
+        read(xml.as_slice(), &config(xml.len()), sink).await,
+        Err(Error::Syntax("duplicate expanded attribute name"))
+    ));
+}
+
+#[tokio::test]
+async fn xml_literal_reescapes_inherited_namespace_values() {
+    let xml =
+        br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:x="urn:ns:a&#38;b:">
+      <r:Description r:about="urn:s"><x:p r:parseType="Literal"><x:em/></x:p></r:Description>
+    </r:RDF>"#;
+    let mut count = 0;
+    read(xml.as_slice(), &config(xml.len()), async |triple| {
+        assert_eq!(triple.predicate().as_str(), "urn:ns:a&b:p");
+        let Term::Literal(literal) = triple.object() else {
+            panic!("expected XML literal")
+        };
+        assert!(literal.lexical().contains("xmlns:x=\"urn:ns:a&amp;b:\""));
+        count += 1;
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+}

@@ -266,3 +266,25 @@ async fn splits_predicates_into_legal_unicode_qnames() {
     .unwrap();
     assert_eq!(actual, triples);
 }
+
+#[tokio::test]
+async fn round_trips_entity_escaped_predicate_namespaces() {
+    let triple = Triple::new(
+        Subject::Iri(iri("urn:s")),
+        iri("https://example.org/?a=1&b=2#label"),
+        Term::Iri(iri("urn:o")),
+    );
+    let mut writer = Writer::new(Vec::new(), bound(4096));
+    writer.write(&triple).await.unwrap();
+    let output = writer.finish().await.unwrap();
+    assert!(std::str::from_utf8(&output).unwrap().contains("&amp;"));
+    let config = Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len()));
+    let mut actual = Vec::new();
+    read(output.as_slice(), &config, async |triple| {
+        actual.push(triple);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(actual, [triple]);
+}
