@@ -66,14 +66,13 @@ impl Attributes {
                     let (namespace, local) = expanded(namespace, local)?;
                     // Classify by expanded IRI: a namespace extending the RDF
                     // namespace can still spell an RDF syntax name.
-                    let rdf_local: Option<Cow<'_, str>> =
-                        namespace.strip_prefix(RDF).map(|rest| {
-                            if rest.is_empty() {
-                                Cow::Borrowed(local)
-                            } else {
-                                Cow::Owned(format!("{rest}{local}"))
-                            }
-                        });
+                    let rdf_local: Option<Cow<'_, str>> = namespace.strip_prefix(RDF).map(|rest| {
+                        if rest.is_empty() {
+                            Cow::Borrowed(local)
+                        } else {
+                            Cow::Owned(format!("{rest}{local}"))
+                        }
+                    });
                     match (rdf_local.as_deref(), namespace.as_ref(), local) {
                         (Some("about"), _, _) => &mut result.about,
                         (Some("nodeID"), _, _) => &mut result.node_id,

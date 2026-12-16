@@ -5,7 +5,6 @@
 //! implementation reaches while processing it once.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::hint::black_box;
 use std::num::NonZeroUsize;
@@ -16,7 +15,7 @@ use std::task::{Context, Poll};
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use iri_rfc3987::Iri;
 use rdf_structural_model::Triple;
-use rdf_xml_codec::{Config, Writer};
+use rdf_xml_codec::{Config, RdfXmlReader, Writer};
 use tokio::io::AsyncWrite;
 use tokio::runtime::{Builder, Runtime};
 
@@ -147,14 +146,12 @@ fn config(input: &[u8]) -> Config {
 
 fn legra_read(runtime: &Runtime, input: &[u8], config: &Config) -> usize {
     runtime.block_on(async {
+        let mut reader = RdfXmlReader::new(input, config.clone());
         let mut count = 0_usize;
-        rdf_xml_codec::read(input, config, async |triple| {
+        while let Some(triple) = reader.next_triple().await.unwrap() {
             black_box(triple);
             count += 1;
-            Ok::<_, Infallible>(())
-        })
-        .await
-        .unwrap();
+        }
         count
     })
 }
@@ -209,17 +206,14 @@ fn comparison(criterion: &mut Criterion) {
     let input = catalogue();
     let config = config(&input);
     let runtime = runtime();
-    let mut legra_triples = Vec::new();
-    runtime
-        .block_on(rdf_xml_codec::read(
-            input.as_slice(),
-            &config,
-            async |triple| {
-                legra_triples.push(triple);
-                Ok::<_, Infallible>(())
-            },
-        ))
-        .unwrap();
+    let legra_triples = runtime.block_on(async {
+        let mut reader = RdfXmlReader::new(input.as_slice(), config.clone());
+        let mut triples = Vec::new();
+        while let Some(triple) = reader.next_triple().await.unwrap() {
+            triples.push(triple);
+        }
+        triples
+    });
     let oxigraph_triples = runtime.block_on(async {
         let mut parser = oxrdfxml::RdfXmlParser::new()
             .with_base_iri(BASE)
