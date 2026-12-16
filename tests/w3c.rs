@@ -438,3 +438,26 @@ async fn triple_term_fixtures_keep_inner_triples_out_of_the_asserted_graph() {
         }
     }
 }
+
+#[tokio::test]
+async fn annotation_fixtures_reify_the_asserted_property_triple() {
+    let base = "https://w3c.github.io/rdf-tests/rdf/rdf12/rdf-xml/eval/";
+    let dir = Path::new(W3C).join("rdf12");
+    for tail in (1..=16)
+        .map(|index| format!("{index:02}"))
+        .chain(["reif-01".to_owned()])
+    {
+        let file = format!("rdf12-xml-an-{tail}");
+        let document = format!("{base}{file}.rdf");
+        let mut graph = actual(&load(&dir, base, &document), &document)
+            .await
+            .unwrap();
+        let mut expected = oxttl::NTriplesParser::new()
+            .for_slice(&load(&dir, base, &format!("{base}{file}.nt")))
+            .collect::<Result<Graph, _>>()
+            .unwrap();
+        graph.canonicalize(CanonicalizationAlgorithm::Unstable);
+        expected.canonicalize(CanonicalizationAlgorithm::Unstable);
+        assert_eq!(graph, expected, "{file}");
+    }
+}

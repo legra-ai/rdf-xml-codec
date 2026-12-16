@@ -108,6 +108,8 @@ struct Attributes {
     about: Option<String>,
     node_id: Option<String>,
     id: Option<String>,
+    annotation: Option<String>,
+    annotation_node_id: Option<String>,
     resource: Option<String>,
     datatype: Option<String>,
     parse_type: Option<String>,
@@ -127,8 +129,14 @@ enum Frame {
     TripleTerm(Box<TripleTerm>),
 }
 
-struct Property {
+#[derive(Default)]
+struct StatementIdentity {
     reification: Option<Iri<String>>,
+    annotation: Option<Subject>,
+}
+
+struct Property {
+    identity: StatementIdentity,
     subject: Subject,
     predicate: Iri<String>,
     context: Context,
@@ -149,12 +157,12 @@ struct XmlLiteral {
     emit: bool,
     subject: Subject,
     predicate: Iri<String>,
-    reification: Option<Iri<String>>,
+    identity: StatementIdentity,
     fragment: xml_literal::Fragment,
 }
 
 struct Collection {
-    reification: Option<Iri<String>>,
+    identity: StatementIdentity,
     subject: Subject,
     predicate: Iri<String>,
     context: Context,
@@ -242,7 +250,7 @@ where
                         .map_err(|_| Error::Syntax("invalid XML literal datatype"))?;
                 emit_statement(
                     Triple::new(literal.subject, literal.predicate, Term::Literal(object)),
-                    literal.reification,
+                    literal.identity,
                     &mut sink,
                 )
                 .await?;
@@ -263,6 +271,13 @@ where
                 let attrs = attributes(resolver, &element)?;
                 if frames.is_empty() && root_found {
                     return Err(Error::Syntax("expected exactly one document element"));
+                }
+                if !matches!(frames.last(), Some(Frame::Node { .. }))
+                    && (attrs.annotation.is_some() || attrs.annotation_node_id.is_some())
+                {
+                    return Err(Error::Syntax(
+                        "RDF annotation attributes require a property",
+                    ));
                 }
                 match frames.last_mut() {
                     None if namespace == RDF && local == "RDF" => {
@@ -390,8 +405,12 @@ where
                                 // Only the latest cell survives between items.
                                 let cell = fresh_blank(config, &mut anonymous_nodes)?;
                                 let link = collection.link(Term::BlankNode(cell.clone()))?;
-                                emit_statement(link, collection.reification.take(), &mut sink)
-                                    .await?;
+                                emit_statement(
+                                    link,
+                                    std::mem::take(&mut collection.identity),
+                                    &mut sink,
+                                )
+                                .await?;
                                 sink.emit(Triple::new(
                                     Subject::BlankNode(cell.clone()),
                                     iri(RDF_FIRST.to_owned())?,
@@ -446,6 +465,25 @@ where
                                 register_id(id, &context.base, &mut ids, &mut id_bytes, limit)
                             })
                             .transpose()?;
+                        let annotation = match (
+                            attrs.annotation.as_deref(),
+                            attrs.annotation_node_id.as_deref(),
+                        ) {
+                            (Some(reference), None) => {
+                                Some(Subject::Iri(resolve(reference, &context.base)?))
+                            }
+                            (None, Some(label)) => Some(Subject::BlankNode(blank(config, label)?)),
+                            (None, None) => None,
+                            (Some(_), Some(_)) => {
+                                return Err(Error::Syntax(
+                                    "conflicting RDF annotation identifiers",
+                                ));
+                            }
+                        };
+                        let identity = StatementIdentity {
+                            reification,
+                            annotation,
+                        };
                         let predicate = if (namespace, local) == (RDF, "li") {
                             // Every list item consumes document bytes. The input
                             // budget bounds the number of increments by usize::MAX.
@@ -475,8 +513,10 @@ where
                                 return Err(Error::Unsupported("rdf:parseType value"));
                             }
                             if parse_type == "Triple" && context.triple_terms {
-                                if reification.is_some() {
-                                    return Err(Error::Syntax("rdf:ID on a triple term property"));
+                                if identity.reification.is_some() || identity.annotation.is_some() {
+                                    return Err(Error::Syntax(
+                                        "statement identity on a triple term property",
+                                    ));
                                 }
                                 sink.captures.push(None);
                                 let subject = subject.clone();
@@ -491,13 +531,13 @@ where
                                     emit: parse_type == "Literal",
                                     subject,
                                     predicate,
-                                    reification,
+                                    identity,
                                     fragment: xml_literal::Fragment::default(),
                                 })));
                             } else if parse_type == "Collection" {
                                 let subject = subject.clone();
                                 frames.push(Frame::Collection(Box::new(Collection {
-                                    reification,
+                                    identity,
                                     subject,
                                     predicate,
                                     context,
@@ -511,7 +551,7 @@ where
                                         predicate,
                                         Term::BlankNode(resource.clone()),
                                     ),
-                                    reification,
+                                    identity,
                                     &mut sink,
                                 )
                                 .await?;
@@ -551,7 +591,7 @@ where
                             }
                             let subject = subject.clone();
                             frames.push(Frame::Property(Box::new(Property {
-                                reification,
+                                identity,
                                 subject,
                                 predicate,
                                 context,
@@ -581,7 +621,7 @@ where
                 }
                 Some(Frame::Collection(collection)) => {
                     let link = collection.link(Term::Iri(iri(RDF_NIL.to_owned())?))?;
-                    emit_statement(link, collection.reification, &mut sink).await?;
+                    emit_statement(link, collection.identity, &mut sink).await?;
                 }
                 Some(Frame::Property(p)) => {
                     let object = match (p.object, p.datatype) {
@@ -614,7 +654,7 @@ where
                     }
                     emit_statement(
                         Triple::new(p.subject, p.predicate, object),
-                        p.reification,
+                        p.identity,
                         &mut sink,
                     )
                     .await?;
@@ -794,9 +834,8 @@ fn attributes<E>(
                     (RDF, "resource") => &mut result.resource,
                     (RDF, "datatype") => &mut result.datatype,
                     (RDF, "parseType") => &mut result.parse_type,
-                    (RDF, "annotation" | "annotationNodeID") => {
-                        return Err(Error::Unsupported("RDF 1.2 annotation attributes"));
-                    }
+                    (RDF, "annotation") => &mut result.annotation,
+                    (RDF, "annotationNodeID") => &mut result.annotation_node_id,
                     (RDF, "version") => &mut result.rdf_version,
                     (ITS, "dir") => &mut result.direction,
                     (ITS, "version") => &mut result.its_version,
@@ -961,13 +1000,13 @@ fn register_id<E>(
 
 async fn emit_statement<F, E>(
     triple: Triple,
-    reification: Option<Iri<String>>,
+    statement_identity: StatementIdentity,
     sink: &mut StatementSink<F>,
 ) -> Result<(), Error<E>>
 where
     F: AsyncFnMut(Triple) -> Result<(), E>,
 {
-    if let Some(identity) = reification {
+    if let Some(identity) = statement_identity.reification {
         let identity = Subject::Iri(identity);
         for (predicate, object) in [
             ("subject", subject_term(triple.subject())),
@@ -982,6 +1021,14 @@ where
             ))
             .await?;
         }
+    }
+    if let Some(annotation) = statement_identity.annotation {
+        sink.emit(Triple::new(
+            annotation,
+            iri(format!("{RDF}reifies"))?,
+            Term::Triple(Box::new(triple.clone())),
+        ))
+        .await?;
     }
     sink.emit(triple).await
 }
