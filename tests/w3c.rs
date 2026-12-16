@@ -411,3 +411,30 @@ async fn directional_literal_fixtures_match_graphs() {
         assert_eq!(actual(&xml, &document).await.unwrap(), expected, "{file}");
     }
 }
+
+#[tokio::test]
+async fn triple_term_fixtures_keep_inner_triples_out_of_the_asserted_graph() {
+    let base = "https://w3c.github.io/rdf-tests/rdf/rdf12/rdf-xml/eval/";
+    let dir = Path::new(W3C).join("rdf12");
+    for index in 1..=8 {
+        let file = format!("rdf12-xml-tt-{index:02}");
+        let document = format!("{base}{file}.rdf");
+        let xml = load(&dir, base, &document);
+        let result = actual(&xml, &document).await;
+        if index > 6 {
+            assert!(
+                matches!(result, Err(Error::Syntax(_))),
+                "{file}: {result:?}"
+            );
+        } else {
+            let mut expected = oxttl::NTriplesParser::new()
+                .for_slice(&load(&dir, base, &format!("{base}{file}.nt")))
+                .collect::<Result<Graph, _>>()
+                .unwrap();
+            let mut graph = result.unwrap();
+            graph.canonicalize(CanonicalizationAlgorithm::Unstable);
+            expected.canonicalize(CanonicalizationAlgorithm::Unstable);
+            assert_eq!(graph, expected, "{file}");
+        }
+    }
+}
