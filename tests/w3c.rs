@@ -384,3 +384,14 @@ async fn rejects_invalid_rdf_names_and_conflicting_parse_type_attributes() {
         ));
     }
 }
+
+#[tokio::test]
+async fn xml_literal_carries_in_scope_namespaces_into_the_lexical_form() {
+    let xml = include_bytes!("w3c/rdf11/xml-canon/test002.rdf");
+    let expected = oxttl::NTriplesParser::new()
+        .for_slice(include_bytes!("w3c/rdf11/xml-canon/test002.nt"))
+        .collect::<Result<Graph, _>>()
+        .unwrap();
+    let document = "https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-xml/xml-canon/test002.rdf";
+    assert_eq!(actual(xml, document).await.unwrap(), expected);
+}

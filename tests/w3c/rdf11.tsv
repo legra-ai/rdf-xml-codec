@@ -9,7 +9,7 @@ rdf-containers-syntax-vs-schema-error002	expected-reject
 rdf-containers-syntax-vs-schema-test001	match
 rdf-containers-syntax-vs-schema-test002	match
 rdf-containers-syntax-vs-schema-test003	match
-rdf-containers-syntax-vs-schema-test004	unsupported
+rdf-containers-syntax-vs-schema-test004	match
 rdf-containers-syntax-vs-schema-test006	match
 rdf-containers-syntax-vs-schema-test007	match
 rdf-containers-syntax-vs-schema-test008	match
@@ -150,8 +150,8 @@ rdfs-domain-and-range-test001	match
 rdfs-domain-and-range-test002	match
 unrecognised-xml-attributes-test001	match
 unrecognised-xml-attributes-test002	match
-xml-canon-test001	unsupported
-xml-canon-test002	unsupported
+xml-canon-test001	match
+xml-canon-test002	match
 xmlbase-test001	match
 xmlbase-test002	match
 xmlbase-test003	match
