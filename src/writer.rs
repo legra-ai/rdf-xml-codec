@@ -10,6 +10,9 @@ use crate::{RDF, XML, ascii_name};
 const START: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n";
 const START_RDF12: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:its=\"http://www.w3.org/2005/11/its\" rdf:version=\"1.2\" its:version=\"2.0\">\n";
 const END: &[u8] = b"</rdf:RDF>\n";
+// The wrapper and two element levels per description must fit the default
+// reader's 64-element depth budget.
+const MAX_TRIPLE_TERM_DEPTH: usize = 30;
 
 /// A statement that cannot be rendered, an output limit, or a sink failure.
 #[derive(Debug, thiserror::Error)]
@@ -69,7 +72,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
             return Err(WriteError::Stopped);
         }
         self.fragment.bytes.clear();
-        self.fragment.description(triple, self.rdf12)?;
+        self.fragment.description(triple, self.rdf12, 0)?;
         self.stopped = true;
         if !self.started {
             let start = if self.rdf12 { START_RDF12 } else { START };
@@ -115,7 +118,12 @@ impl Fragment {
         Ok(())
     }
 
-    fn description(&mut self, triple: &Triple, rdf12: bool) -> Result<(), WriteError> {
+    fn description(
+        &mut self,
+        triple: &Triple,
+        rdf12: bool,
+        depth: usize,
+    ) -> Result<(), WriteError> {
         let (namespace, local) = predicate_name(triple.predicate().as_str())?;
         self.put("<rdf:Description")?;
         match triple.subject() {
@@ -156,14 +164,27 @@ impl Fragment {
                 }
                 self.put(">")?;
                 self.escape(literal.lexical(), false)?;
-                self.put("</p:")?;
-                self.put(local)?;
+                self.close_property(local)?;
+            }
+            Term::Triple(inner) if rdf12 => {
+                if depth == MAX_TRIPLE_TERM_DEPTH {
+                    return Err(WriteError::Unsupported("triple term nesting exceeds 30"));
+                }
+                self.attr("rdf:parseType", "Triple")?;
                 self.put(">")?;
+                self.description(inner, rdf12, depth + 1)?;
+                self.close_property(local)?;
             }
             Term::Triple(_) => return Err(WriteError::Unsupported("triple term")),
             Term::Extension(never) => match *never {},
         }
         self.put("</rdf:Description>\n")
+    }
+
+    fn close_property(&mut self, local: &str) -> Result<(), WriteError> {
+        self.put("</p:")?;
+        self.put(local)?;
+        self.put(">")
     }
 
     fn attr(&mut self, name: &str, value: &str) -> Result<(), WriteError> {
