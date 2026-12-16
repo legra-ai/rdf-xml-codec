@@ -69,5 +69,6 @@ See the [OWL ecosystem map](https://github.com/legra-ai/owl-structural-model/blo
 
 Node element `rdf:ID` accepts XML NCNames, resolves them against the
 fragment-free base, and checks uniqueness across the document. The document
-byte budget also bounds the sum of retained resolved ID bytes. Statement
-reification via property element `rdf:ID` remains unsupported.
+byte budget also bounds the sum of retained resolved ID bytes. Property
+element `rdf:ID` uses the same ID registry and emits the four RDF 1.1
+statement reification triples alongside the asserted property triple.
