@@ -66,3 +66,8 @@ These are implementation targets. Conformance will be reported with test evidenc
 - [owl-profile-validator](https://github.com/legra-ai/owl-profile-validator)
 
 See the [OWL ecosystem map](https://github.com/legra-ai/owl-structural-model/blob/main/ECOSYSTEM.md).
+
+Node element `rdf:ID` accepts XML NCNames, resolves them against the
+fragment-free base, and checks uniqueness across the document. The document
+byte budget also bounds the sum of retained resolved ID bytes. Statement
+reification via property element `rdf:ID` remains unsupported.
