@@ -1,7 +1,6 @@
 //! Compare results from the public RDF/XML reader to pinned W3C manifests.
 
 use std::collections::{BTreeMap, HashSet};
-use std::convert::Infallible;
 use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
 
@@ -11,7 +10,7 @@ use oxrdf::{
     NamedOrBlankNodeRef, Term, TermRef, Triple, dataset::CanonicalizationAlgorithm, vocab::rdf,
 };
 use rdf_structural_model as model;
-use rdf_xml_codec::{Config, Error, Syntax, XmlLiteralMode};
+use rdf_xml_codec::{Config, Error, RdfXmlReader, Syntax, XmlLiteralMode};
 
 const W3C: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/w3c");
 const MF: &str = "http://www.w3.org/2001/sw/DataAccess/tests/test-manifest#";
@@ -65,7 +64,7 @@ fn model_iri(iri: &str) -> Iri<String> {
 
 // Production input is streamed. These small fixture graphs are collected only
 // to compare RDF sets up to a consistent renaming of blank nodes.
-async fn actual(xml: &[u8], base: &str) -> Result<Graph, Error<Infallible>> {
+async fn actual(xml: &[u8], base: &str) -> Result<Graph, Error> {
     actual_with_options(xml, base, Syntax::Rdf12, XmlLiteralMode::PreserveNamespaces).await
 }
 
@@ -74,7 +73,7 @@ async fn actual_with_options(
     base: &str,
     syntax: Syntax,
     literals: XmlLiteralMode,
-) -> Result<Graph, Error<Infallible>> {
+) -> Result<Graph, Error> {
     let cfg = Config::new(
         model_iri("urn:w3c:scope"),
         model_iri(base),
@@ -83,11 +82,10 @@ async fn actual_with_options(
     .with_syntax(syntax)
     .with_xml_literals(literals);
     let mut graph = Graph::new();
-    rdf_xml_codec::read(xml, &cfg, async |triple| {
+    let mut reader = RdfXmlReader::new(xml, cfg);
+    while let Some(triple) = reader.next_triple().await? {
         graph.insert(&convert(triple));
-        Ok(())
-    })
-    .await?;
+    }
     Ok(graph)
 }
 
