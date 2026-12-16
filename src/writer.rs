@@ -146,8 +146,9 @@ impl Fragment {
         }
         self.put("><")?;
         self.put(&element)?;
-        if let Some((name, namespace)) = property.declaration() {
-            self.attr(&name, namespace)?;
+        if let Some(declaration) = property.declaration() {
+            self.put(" ")?;
+            self.put(&declaration)?;
         }
         match triple.object() {
             Term::Iri(iri) => {

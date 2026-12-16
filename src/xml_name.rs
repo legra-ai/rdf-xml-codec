@@ -60,13 +60,6 @@ impl ExpandedName {
         Self { iri, local_start }
     }
 
-    /// Concatenate a namespace and a validated `NCName` local part.
-    pub(crate) fn join(namespace: &Iri<String>, local: &str) -> Result<Self, Error> {
-        let text = format!("{}{local}", namespace.as_str());
-        let iri = Iri::parse_owned(text).map_err(|_| Error::Syntax("invalid expanded IRI"))?;
-        Ok(Self::expanded(iri, local))
-    }
-
     pub(crate) fn as_str(&self) -> &str {
         self.iri.as_str()
     }

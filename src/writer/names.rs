@@ -1,8 +1,7 @@
 //! Element and attribute names of the writer's RDF/XML vocabulary.
 
 use iri_namespace::{
-    Abbreviation, LocalGrammar, NameSyntax, PrefixLabel, PrefixMap, PrefixSyntax, QNameSplit,
-    RedeclarationPolicy,
+    Abbreviation, NameSyntax, PrefixLabel, PrefixMap, PrefixSyntax, QNameSplit, RedeclarationPolicy,
 };
 use iri_rfc3987::Iri;
 
@@ -20,7 +19,7 @@ pub(super) enum PropertyName<'a> {
     /// A QName whose prefix is declared on the document element.
     Declared(String),
     /// A QName that needs its own `xmlns:p` declaration.
-    Split { namespace: &'a str, local: &'a str },
+    Split(QNameSplit<'a>),
 }
 
 impl PropertyName<'_> {
@@ -28,15 +27,17 @@ impl PropertyName<'_> {
     pub(super) fn qname(&self) -> String {
         match self {
             Self::Declared(qname) => qname.clone(),
-            Self::Split { local, .. } => format!("{PROPERTY_PREFIX}:{local}"),
+            Self::Split(split) => format!("{PROPERTY_PREFIX}:{}", split.local()),
         }
     }
 
-    /// The fresh namespace declaration, as `(attribute name, namespace)`.
-    pub(super) fn declaration(&self) -> Option<(String, &str)> {
+    /// The fresh, escaped `xmlns:p` declaration attribute.
+    pub(super) fn declaration(&self) -> Option<String> {
         match self {
             Self::Declared(_) => None,
-            Self::Split { namespace, .. } => Some((format!("xmlns:{PROPERTY_PREFIX}"), namespace)),
+            Self::Split(split) => {
+                Some(PrefixSyntax::RdfXml.format_declaration(PROPERTY_PREFIX, split.namespace()))
+            }
         }
     }
 }
@@ -132,26 +133,13 @@ impl Names {
             ));
         }
         QNameSplit::of(predicate)
-            .and_then(|split| Self::declarable(predicate, split))
+            .filter(|split| {
+                let namespace = split.namespace();
+                namespace != XML && namespace != XMLNS && Iri::parse(namespace).is_ok()
+            })
+            .map(PropertyName::Split)
             .ok_or_else(|| WriteError::UnwritablePredicate {
                 predicate: predicate.to_owned(),
             })
-    }
-
-    /// The split with the longest local name inside the `NCName` tail found
-    /// by `split` whose namespace can be declared. A split that lands inside
-    /// a percent-encoding (`…%C3%A9name`) moves right to a later name start.
-    fn declarable<'a>(predicate: &'a str, split: QNameSplit<'a>) -> Option<PropertyName<'a>> {
-        let tail = split.namespace().len();
-        predicate[tail..]
-            .char_indices()
-            .map(|(offset, _)| predicate.split_at(tail + offset))
-            .find(|(namespace, local)| {
-                LocalGrammar::NcName.validate(local).is_ok()
-                    && *namespace != XML
-                    && *namespace != XMLNS
-                    && Iri::parse(namespace).is_ok()
-            })
-            .map(|(namespace, local)| PropertyName::Split { namespace, local })
     }
 }

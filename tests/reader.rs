@@ -824,7 +824,9 @@ async fn canonical_namespace_refusal_is_reported_before_emission() {
     .await;
     assert!(matches!(
         result,
-        Err(Error::Unsupported("relative namespace name"))
+        Err(Error::XmlCanonical(
+            rdf_reasoning::RdfXmlCanonicalError::RelativeNamespace
+        ))
     ));
 }
 
