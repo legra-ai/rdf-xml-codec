@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "rdf-xml-codec"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "iri-rfc3987",
  "oxrdf",
