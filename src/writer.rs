@@ -6,7 +6,8 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, LiteralFacets, Subject, Term, Triple};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::{RDF, Syntax, XML, ncname_char, ncname_start, reserved_rdf_name};
+use crate::attributes::{ncname_char, ncname_start, reserved_rdf_name};
+use crate::{RDF, Syntax, XML};
 
 const START: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n";
 const START_RDF12: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:its=\"http://www.w3.org/2005/11/its\" rdf:version=\"1.2\" its:version=\"2.0\">\n";
@@ -101,6 +102,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
 }
 
 struct Fragment {
+    // bounded: one triple's XML, refused beyond the configured fragment limit.
     bytes: Vec<u8>,
     limit: usize,
 }

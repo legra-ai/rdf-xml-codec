@@ -1,4 +1,7 @@
-use std::convert::Infallible;
+mod common;
+
+use common::read_all;
+
 use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::pin;
@@ -6,7 +9,7 @@ use std::task::Context;
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
-use rdf_xml_codec::{Config, WriteError, Writer, read};
+use rdf_xml_codec::{Config, WriteError, Writer};
 use tokio::io::duplex;
 
 fn iri(s: &str) -> Iri<String> {
@@ -33,14 +36,9 @@ async fn round_trips_late_blank_references_and_escaped_literal() {
             .unwrap();
     }
     let output = writer.finish().await.unwrap();
-    let mut triples = Vec::new();
-    read(
+    let triples = read_all(
         output.as_slice(),
         &Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len())),
-        async |triple| {
-            triples.push(triple);
-            Ok::<_, Infallible>(())
-        },
     )
     .await
     .unwrap();
@@ -66,17 +64,16 @@ async fn fragment_limit_does_not_corrupt_an_empty_document() {
         Err(WriteError::FragmentLimit { limit: 16 })
     ));
     let output = writer.finish().await.unwrap();
-    read(
-        output.as_slice(),
-        &Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len())),
-        async |_| {
-            panic!("empty graph must not emit triples");
-            #[allow(unreachable_code)]
-            Ok::<_, Infallible>(())
-        },
-    )
-    .await
-    .unwrap();
+    assert!(
+        read_all(
+            output.as_slice(),
+            &Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len()))
+        )
+        .await
+        .unwrap()
+        .is_empty(),
+        "empty graph must not emit triples"
+    );
 }
 
 #[tokio::test]
@@ -156,13 +153,7 @@ async fn rdf12_writer_round_trips_directional_literals() {
     assert!(xml.contains("its:version=\"2.0\""));
     assert!(xml.contains("its:dir=\"rtl\""));
     let config = Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len()));
-    let mut statements = Vec::new();
-    read(output.as_slice(), &config, async |statement| {
-        statements.push(statement);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    let statements = read_all(output.as_slice(), &config).await.unwrap();
     assert_eq!(statements, [triple]);
 }
 
@@ -199,13 +190,7 @@ async fn rdf12_writer_round_trips_nested_triple_terms_without_asserting_them() {
         2
     );
     let config = Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len()));
-    let mut statements = Vec::new();
-    read(output.as_slice(), &config, async |statement| {
-        statements.push(statement);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    let statements = read_all(output.as_slice(), &config).await.unwrap();
     assert_eq!(statements, [outer]);
 }
 
@@ -257,13 +242,7 @@ async fn splits_predicates_into_legal_unicode_qnames() {
     }
     let output = writer.finish().await.unwrap();
     let config = Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len()));
-    let mut actual = Vec::new();
-    read(output.as_slice(), &config, async |triple| {
-        actual.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    let actual = read_all(output.as_slice(), &config).await.unwrap();
     assert_eq!(actual, triples);
 }
 
@@ -279,13 +258,7 @@ async fn round_trips_entity_escaped_predicate_namespaces() {
     let output = writer.finish().await.unwrap();
     assert!(std::str::from_utf8(&output).unwrap().contains("&amp;"));
     let config = Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len()));
-    let mut actual = Vec::new();
-    read(output.as_slice(), &config, async |triple| {
-        actual.push(triple);
-        Ok::<_, Infallible>(())
-    })
-    .await
-    .unwrap();
+    let actual = read_all(output.as_slice(), &config).await.unwrap();
     assert_eq!(actual, [triple]);
 }
 
@@ -313,15 +286,10 @@ async fn version_predicate_round_trips_only_under_the_rdf11_grammar() {
     let mut rdf11 = Writer::new(Vec::new(), bound(4096));
     rdf11.write(&triple).await.unwrap();
     let xml = rdf11.finish().await.unwrap();
-    let mut read_back = Vec::new();
-    read(
+    let read_back = read_all(
         xml.as_slice(),
         &Config::new(iri("urn:scope"), iri("urn:base"), bound(xml.len()))
             .with_syntax(Syntax::Rdf11),
-        async |item| {
-            read_back.push(item);
-            Ok::<_, Infallible>(())
-        },
     )
     .await
     .unwrap();

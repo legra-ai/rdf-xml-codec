@@ -2,9 +2,10 @@
 
 Streaming Rust reader and writer for a subset of RDF/XML.
 
-The first reader emits shared `rdf-structural-model` triples from a Tokio
-`AsyncRead`. It awaits the consumer with at most 8 KiB of input read-ahead
-and requires a document byte budget. Separate configurable XML event and
+`RdfXmlReader` pulls shared `rdf-structural-model` triples from a Tokio
+`AsyncRead`, one per `next_triple().await`. It reads the next XML event only
+when the caller pulls and no completed triple is pending, with at most 8 KiB
+of input read-ahead, and requires a document byte budget. Separate configurable XML event and
 decoded literal limits default to 128 KiB and 1 MiB. The configurable XML
 element depth limit defaults to 64. The reader supports UTF-8 XML 1.0
 documents with an `rdf:RDF` wrapper or one standalone node. It
@@ -48,9 +49,9 @@ asserting the inner triple. A version that does not enable triple terms
 ignores these properties. The reader recognizes `rdf:annotation` and `rdf:annotationNodeID` on property
 elements and emits an `rdf:reifies` triple alongside each annotated assertion.
 It recognizes those attributes even without an explicit version declaration,
-as exercised by the pinned RDF 1.2 tests. The reader accepts Unicode XML local names. Unsupported constructs return an error. Use a distinct blank-node scope for each document. If parsing or the
-consumer fails, triples already accepted by the
-consumer remain accepted. Use a transactional consumer for atomic ingestion.
+as exercised by the pinned RDF 1.2 tests. The reader accepts Unicode XML local names. Unsupported constructs return an error. Use a distinct blank-node scope for each document. If parsing fails,
+triples already pulled remain with the caller, and the reader then yields
+`Error::Failed`. Use a transactional consumer for atomic ingestion.
 The first writer emits one bounded RDF/XML description per triple. It awaits
 the Tokio sink before accepting another triple and writes a valid empty
 document on finish. It encodes scoped blank identifiers without a document
@@ -74,6 +75,28 @@ records 197 executed manifest entries across RDF 1.1 and the RDF 1.2
 additions. The same 197 entries also pass at the later W3C fixture revision
 with exclusive canonical serialization enabled, including four revised
 XML-literal graph expectations.
+
+```rust
+use std::num::NonZeroUsize;
+
+use iri_rfc3987::Iri;
+use rdf_xml_codec::{Config, Error, RdfXmlReader};
+use tokio::io::AsyncRead;
+
+async fn print_triples(source: impl AsyncRead + Unpin) -> Result<(), Error> {
+
+    let config = Config::new(
+        Iri::parse_owned("urn:scope".to_owned()).unwrap(),
+        Iri::parse_owned("https://example.org/".to_owned()).unwrap(),
+        NonZeroUsize::new(64 * 1024 * 1024).unwrap(),
+    );
+    let mut reader = RdfXmlReader::new(source, config);
+    while let Some(triple) = reader.next_triple().await? {
+        println!("{triple:?}");
+    }
+    Ok(())
+}
+```
 
 ## Standards and conformance targets
 

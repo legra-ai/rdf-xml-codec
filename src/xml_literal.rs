@@ -6,16 +6,20 @@ use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 
-use crate::{Error, XmlLiteralMode, check_text, ncname, normalize_namespace, validate_namespace};
+use crate::attributes::{ncname, normalize_namespace, validate_namespace};
+use crate::terms::check_text;
+use crate::{Error, XmlLiteralMode};
 
 #[derive(Default)]
 pub(crate) struct Fragment {
+    // bounded: element-level XML literal canonicalization needs the whole
+    // fragment; it is refused beyond the configured literal byte budget.
     text: String,
     depth: usize,
 }
 
 impl Fragment {
-    pub(crate) fn finish<E>(self, mode: XmlLiteralMode, limit: usize) -> Result<String, Error<E>> {
+    pub(crate) fn finish(self, mode: XmlLiteralMode, limit: usize) -> Result<String, Error> {
         match mode {
             XmlLiteralMode::PreserveNamespaces => Ok(self.text),
             XmlLiteralMode::ExclusiveCanonical => {
@@ -32,14 +36,14 @@ impl Fragment {
     }
 
     /// Returns true at the enclosing RDF property end element.
-    pub(crate) fn consume<E>(
+    pub(crate) fn consume(
         &mut self,
         event: Event<'_>,
         resolver: &NamespaceResolver,
         limit: usize,
         remaining_depth: usize,
         depth_limit: usize,
-    ) -> Result<bool, Error<E>> {
+    ) -> Result<bool, Error> {
         match event {
             Event::Start(start) => {
                 if self.depth == remaining_depth {
@@ -52,6 +56,7 @@ impl Fragment {
                 ) {
                     return Err(Error::Syntax("undeclared XML literal prefix"));
                 }
+                // bounded: the attributes of one start tag, capped by the per-event input budget.
                 let mut names = HashSet::new();
                 for attr in start.attributes() {
                     let attr = attr.map_err(|_| Error::Syntax("invalid XML literal attribute"))?;
@@ -144,7 +149,7 @@ impl Fragment {
         Ok(false)
     }
 
-    fn normalized<E>(&mut self, text: &str, limit: usize) -> Result<(), Error<E>> {
+    fn normalized(&mut self, text: &str, limit: usize) -> Result<(), Error> {
         check_text(text)?;
         let mut remaining = text;
         while let Some((before, after)) = remaining.split_once('\r') {
@@ -155,7 +160,7 @@ impl Fragment {
         self.push(remaining, limit)
     }
 
-    fn push<E>(&mut self, text: &str, limit: usize) -> Result<(), Error<E>> {
+    fn push(&mut self, text: &str, limit: usize) -> Result<(), Error> {
         if text.len() > limit - self.text.len() {
             return Err(Error::LiteralLimit { limit });
         }
@@ -164,7 +169,7 @@ impl Fragment {
     }
 }
 
-fn check_name<E>(name: QName<'_>) -> Result<(), Error<E>> {
+fn check_name(name: QName<'_>) -> Result<(), Error> {
     let valid = match name.as_ref().split_once(':') {
         Some((prefix, local)) => ncname(prefix) && ncname(local),
         None => ncname(name.as_ref()),
