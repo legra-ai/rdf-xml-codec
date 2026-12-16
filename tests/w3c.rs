@@ -315,3 +315,56 @@ async fn resolves_node_ids_against_a_fragment_free_base() {
         .unwrap();
     assert_eq!(actual(xml, document).await.unwrap(), expected);
 }
+
+#[tokio::test]
+async fn reifies_the_final_objects_of_nested_properties() {
+    let xml = include_bytes!("w3c/rdf11/rdfms-reification-required/test002.rdf");
+    let document =
+        "https://w3c.github.io/rdf-tests/rdf/rdf11/rdf-xml/rdfms-reification-required/test002.rdf";
+    let expected = oxttl::NTriplesParser::new()
+        .for_slice(include_bytes!(
+            "w3c/rdf11/rdfms-reification-required/test002.nt"
+        ))
+        .collect::<Result<Graph, _>>()
+        .unwrap();
+    assert_eq!(actual(xml, document).await.unwrap(), expected);
+}
+
+#[tokio::test]
+async fn reification_ids_share_the_node_id_registry() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:test:" xml:base="https://example.org/root">
+      <r:Description r:ID="same"><e:p r:ID="same">value</e:p></r:Description>
+    </r:RDF>"#;
+    assert!(matches!(
+        actual(xml, "https://example.org/root").await,
+        Err(Error::Syntax("duplicate resolved rdf:ID"))
+    ));
+}
+
+#[tokio::test]
+async fn reifies_the_collection_head_once() {
+    let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:test:">
+      <r:Description r:about="urn:s">
+        <e:p r:ID="statement" r:parseType="Collection">
+          <r:Description r:about="urn:a"/><r:Description r:about="urn:b"/>
+        </e:p>
+      </r:Description>
+    </r:RDF>"#;
+    let mut graph = actual(xml, "https://example.org/root").await.unwrap();
+    let mut expected = oxttl::NTriplesParser::new()
+        .for_slice(br#"
+<urn:s> <urn:test:p> _:head .
+_:head <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <urn:a> .
+_:head <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:tail .
+_:tail <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <urn:b> .
+_:tail <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+<https://example.org/root#statement> <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:s> .
+<https://example.org/root#statement> <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <urn:test:p> .
+<https://example.org/root#statement> <http://www.w3.org/1999/02/22-rdf-syntax-ns#object> _:head .
+<https://example.org/root#statement> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement> .
+"#)
+        .collect::<Result<Graph, _>>().unwrap();
+    graph.canonicalize(CanonicalizationAlgorithm::Unstable);
+    expected.canonicalize(CanonicalizationAlgorithm::Unstable);
+    assert_eq!(graph, expected);
+}

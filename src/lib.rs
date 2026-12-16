@@ -116,6 +116,7 @@ enum Frame {
 }
 
 struct Property {
+    reification: Option<Iri<String>>,
     subject: Subject,
     predicate: Iri<String>,
     context: Context,
@@ -127,6 +128,7 @@ struct Property {
 }
 
 struct Collection {
+    reification: Option<Iri<String>>,
     subject: Subject,
     predicate: Iri<String>,
     context: Context,
@@ -168,7 +170,7 @@ where
     let mut frames = Vec::new();
     let mut root_found = false;
     let mut anonymous_nodes = 0_usize;
-    let mut node_ids = BTreeSet::new();
+    let mut ids = BTreeSet::new();
     let mut id_bytes = 0;
     let mut declaration_seen = false;
 
@@ -257,19 +259,8 @@ where
                             if attrs.about.is_some() || attrs.node_id.is_some() {
                                 return Err(Error::Syntax("conflicting node identifiers"));
                             }
-                            if !ncname(id) {
-                                return Err(Error::Syntax("invalid rdf:ID"));
-                            }
-                            let identity = resolve(&format!("#{id}"), &context.base)?;
-                            if node_ids.contains(&identity) {
-                                return Err(Error::Syntax("duplicate resolved rdf:ID"));
-                            }
-                            let length = identity.as_str().len();
-                            if length > limit - id_bytes {
-                                return Err(Error::IdLimit { limit });
-                            }
-                            id_bytes += length;
-                            node_ids.insert(identity.clone());
+                            let identity =
+                                register_id(id, &context.base, &mut ids, &mut id_bytes, limit)?;
                             Subject::Iri(identity)
                         } else {
                             match (attrs.about.as_deref(), attrs.node_id.as_deref()) {
@@ -326,9 +317,9 @@ where
                             Some(Frame::Collection(collection)) => {
                                 // Only the latest cell survives between items.
                                 let cell = fresh_blank(config, &mut anonymous_nodes)?;
-                                sink(collection.link(Term::BlankNode(cell.clone()))?)
-                                    .await
-                                    .map_err(Error::Sink)?;
+                                let link = collection.link(Term::BlankNode(cell.clone()))?;
+                                emit_statement(link, collection.reification.take(), &mut sink)
+                                    .await?;
                                 sink(Triple::new(
                                     Subject::BlankNode(cell.clone()),
                                     iri(RDF_FIRST.to_owned())?,
@@ -352,9 +343,6 @@ where
                         subject,
                         members,
                     }) => {
-                        if attrs.id.is_some() {
-                            return Err(Error::Unsupported("property rdf:ID reification"));
-                        }
                         if attrs.about.is_some() {
                             return Err(Error::Unsupported("property rdf:about"));
                         }
@@ -377,6 +365,13 @@ where
                             return Err(Error::Unsupported("reserved RDF property name"));
                         }
                         let context = apply_context(context.clone(), &attrs)?;
+                        let reification = attrs
+                            .id
+                            .as_deref()
+                            .map(|id| {
+                                register_id(id, &context.base, &mut ids, &mut id_bytes, limit)
+                            })
+                            .transpose()?;
                         let predicate = if (namespace, local) == (RDF, "li") {
                             // Every list item consumes document bytes. The input
                             // budget bounds the number of increments by usize::MAX.
@@ -404,6 +399,7 @@ where
                             if parse_type == "Collection" {
                                 let subject = subject.clone();
                                 frames.push(Frame::Collection(Box::new(Collection {
+                                    reification,
                                     subject,
                                     predicate,
                                     context,
@@ -411,13 +407,16 @@ where
                                 })));
                             } else {
                                 let resource = fresh_blank(config, &mut anonymous_nodes)?;
-                                sink(Triple::new(
-                                    subject.clone(),
-                                    predicate,
-                                    Term::BlankNode(resource.clone()),
-                                ))
-                                .await
-                                .map_err(Error::Sink)?;
+                                emit_statement(
+                                    Triple::new(
+                                        subject.clone(),
+                                        predicate,
+                                        Term::BlankNode(resource.clone()),
+                                    ),
+                                    reification,
+                                    &mut sink,
+                                )
+                                .await?;
                                 frames.push(Frame::Node {
                                     context,
                                     subject: Subject::BlankNode(resource),
@@ -454,6 +453,7 @@ where
                             }
                             let subject = subject.clone();
                             frames.push(Frame::Property(Box::new(Property {
+                                reification,
                                 subject,
                                 predicate,
                                 context,
@@ -469,9 +469,8 @@ where
             }
             Event::End(_) => match frames.pop() {
                 Some(Frame::Collection(collection)) => {
-                    sink(collection.link(Term::Iri(iri(RDF_NIL.to_owned())?))?)
-                        .await
-                        .map_err(Error::Sink)?;
+                    let link = collection.link(Term::Iri(iri(RDF_NIL.to_owned())?))?;
+                    emit_statement(link, collection.reification, &mut sink).await?;
                 }
                 Some(Frame::Property(p)) => {
                     let object = match (p.object, p.datatype, &p.context.language) {
@@ -505,9 +504,12 @@ where
                         )
                         .await?;
                     }
-                    sink(Triple::new(p.subject, p.predicate, object))
-                        .await
-                        .map_err(Error::Sink)?;
+                    emit_statement(
+                        Triple::new(p.subject, p.predicate, object),
+                        p.reification,
+                        &mut sink,
+                    )
+                    .await?;
                 }
                 _ => {}
             },
@@ -765,6 +767,57 @@ fn apply_context<E>(mut context: Context, attributes: &Attributes) -> Result<Con
 
 fn iri<E>(text: String) -> Result<Iri<String>, Error<E>> {
     Iri::parse_owned(text).map_err(|_| Error::Syntax("invalid expanded IRI"))
+}
+
+fn register_id<E>(
+    id: &str,
+    base: &Iri<String>,
+    ids: &mut BTreeSet<Iri<String>>,
+    id_bytes: &mut usize,
+    limit: usize,
+) -> Result<Iri<String>, Error<E>> {
+    if !ncname(id) {
+        return Err(Error::Syntax("invalid rdf:ID"));
+    }
+    let identity = resolve(&format!("#{id}"), base)?;
+    if ids.contains(&identity) {
+        return Err(Error::Syntax("duplicate resolved rdf:ID"));
+    }
+    let length = identity.as_str().len();
+    if length > limit - *id_bytes {
+        return Err(Error::IdLimit { limit });
+    }
+    *id_bytes += length;
+    ids.insert(identity.clone());
+    Ok(identity)
+}
+
+async fn emit_statement<F, E>(
+    triple: Triple,
+    reification: Option<Iri<String>>,
+    sink: &mut F,
+) -> Result<(), Error<E>>
+where
+    F: AsyncFnMut(Triple) -> Result<(), E>,
+{
+    if let Some(identity) = reification {
+        let identity = Subject::Iri(identity);
+        for (predicate, object) in [
+            ("subject", subject_term(triple.subject())),
+            ("predicate", Term::Iri(triple.predicate().clone())),
+            ("object", triple.object().clone()),
+            ("type", Term::Iri(iri(format!("{RDF}Statement"))?)),
+        ] {
+            sink(Triple::new(
+                identity.clone(),
+                iri(format!("{RDF}{predicate}"))?,
+                object,
+            ))
+            .await
+            .map_err(Error::Sink)?;
+        }
+    }
+    sink(triple).await.map_err(Error::Sink)
 }
 
 fn fragment_free<E>(base: &Iri<String>) -> Result<Iri<String>, Error<E>> {
