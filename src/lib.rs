@@ -94,6 +94,7 @@ struct Context {
     base: Iri<String>,
     language: Option<LanguageTag>,
     rdf12: bool,
+    triple_terms: bool,
     direction: Option<BaseDirection>,
 }
 
@@ -123,6 +124,7 @@ enum Frame {
     Property(Box<Property>),
     Collection(Box<Collection>),
     XmlLiteral(Box<XmlLiteral>),
+    TripleTerm(Box<TripleTerm>),
 }
 
 struct Property {
@@ -137,7 +139,14 @@ struct Property {
     attributes: BTreeMap<String, String>,
 }
 
+struct TripleTerm {
+    subject: Subject,
+    predicate: Iri<String>,
+    context: Context,
+}
+
 struct XmlLiteral {
+    emit: bool,
     subject: Subject,
     predicate: Iri<String>,
     reification: Option<Iri<String>>,
@@ -171,7 +180,7 @@ impl Collection {
 ///
 /// Dropping the future stops parsing. Previously accepted triples remain in
 /// the caller's sink. Use a transactional sink if all-or-nothing is required.
-pub async fn read<R, F, E>(source: R, config: &Config, mut sink: F) -> Result<(), Error<E>>
+pub async fn read<R, F, E>(source: R, config: &Config, sink: F) -> Result<(), Error<E>>
 where
     R: AsyncRead + Unpin,
     F: AsyncFnMut(Triple) -> Result<(), E>,
@@ -185,6 +194,10 @@ where
     reader.config_mut().check_comments = true;
     let mut buffer = Vec::new();
     let mut frames = Vec::new();
+    let mut sink = StatementSink {
+        output: sink,
+        captures: Vec::new(),
+    };
     let mut root_found = false;
     let mut anonymous_nodes = 0_usize;
     let mut ids = BTreeSet::new();
@@ -220,6 +233,10 @@ where
                 let Some(Frame::XmlLiteral(literal)) = frames.pop() else {
                     unreachable!("XML literal frame is active");
                 };
+                if !literal.emit {
+                    buffer.clear();
+                    continue;
+                }
                 let object =
                     Literal::typed(literal.fragment.text, iri(format!("{RDF}XMLLiteral"))?)
                         .map_err(|_| Error::Syntax("invalid XML literal datatype"))?;
@@ -264,6 +281,7 @@ where
                                 base: fragment_free(&config.base)?,
                                 language: None,
                                 rdf12: false,
+                                triple_terms: false,
                                 direction: None,
                             },
                             &attrs,
@@ -271,10 +289,17 @@ where
                         frames.push(Frame::Root(context));
                         root_found = true;
                     }
-                    None | Some(Frame::Root(_) | Frame::Property(_) | Frame::Collection(_)) => {
+                    None
+                    | Some(
+                        Frame::Root(_)
+                        | Frame::Property(_)
+                        | Frame::Collection(_)
+                        | Frame::TripleTerm(_),
+                    ) => {
                         let inherited = match frames.last_mut() {
                             Some(Frame::Root(context)) => context.clone(),
                             Some(Frame::Collection(collection)) => collection.context.clone(),
+                            Some(Frame::TripleTerm(term)) => term.context.clone(),
                             Some(Frame::Property(property)) => {
                                 if property.object.is_some() || property.datatype.is_some() {
                                     return Err(Error::Syntax(
@@ -291,6 +316,7 @@ where
                                 base: fragment_free(&config.base)?,
                                 language: None,
                                 rdf12: false,
+                                triple_terms: false,
                                 direction: None,
                             },
                         };
@@ -345,7 +371,7 @@ where
                                 iri(RDF_TYPE.to_owned())?,
                                 Term::Iri(iri(format!("{namespace}{local}"))?),
                             );
-                            sink(triple).await.map_err(Error::Sink)?;
+                            sink.emit(triple).await?;
                         }
                         emit_attributes(
                             attrs.properties,
@@ -366,13 +392,12 @@ where
                                 let link = collection.link(Term::BlankNode(cell.clone()))?;
                                 emit_statement(link, collection.reification.take(), &mut sink)
                                     .await?;
-                                sink(Triple::new(
+                                sink.emit(Triple::new(
                                     Subject::BlankNode(cell.clone()),
                                     iri(RDF_FIRST.to_owned())?,
                                     subject_term(&subject),
                                 ))
-                                .await
-                                .map_err(Error::Sink)?;
+                                .await?;
                                 collection.tail = Some(cell);
                             }
                             _ => {}
@@ -443,12 +468,27 @@ where
                                     _ => "conflicting attributes on parseType property",
                                 }));
                             }
-                            if !matches!(parse_type, "Resource" | "Collection" | "Literal") {
+                            if !matches!(
+                                parse_type,
+                                "Resource" | "Collection" | "Literal" | "Triple"
+                            ) {
                                 return Err(Error::Unsupported("rdf:parseType value"));
                             }
-                            if parse_type == "Literal" {
+                            if parse_type == "Triple" && context.triple_terms {
+                                if reification.is_some() {
+                                    return Err(Error::Syntax("rdf:ID on a triple term property"));
+                                }
+                                sink.captures.push(None);
+                                let subject = subject.clone();
+                                frames.push(Frame::TripleTerm(Box::new(TripleTerm {
+                                    subject,
+                                    predicate,
+                                    context,
+                                })));
+                            } else if matches!(parse_type, "Literal" | "Triple") {
                                 let subject = subject.clone();
                                 frames.push(Frame::XmlLiteral(Box::new(XmlLiteral {
+                                    emit: parse_type == "Literal",
                                     subject,
                                     predicate,
                                     reification,
@@ -526,6 +566,19 @@ where
                 }
             }
             Event::End(_) => match frames.pop() {
+                Some(Frame::TripleTerm(term)) => {
+                    let captured = sink
+                        .captures
+                        .pop()
+                        .expect("active triple-term capture")
+                        .ok_or(Error::Syntax("triple term content emits no triples"))?;
+                    sink.emit(Triple::new(
+                        term.subject,
+                        term.predicate,
+                        Term::Triple(Box::new(captured)),
+                    ))
+                    .await?;
+                }
                 Some(Frame::Collection(collection)) => {
                     let link = collection.link(Term::Iri(iri(RDF_NIL.to_owned())?))?;
                     emit_statement(link, collection.reification, &mut sink).await?;
@@ -651,12 +704,36 @@ fn fresh_blank<E>(config: &Config, counter: &mut usize) -> Result<BlankNodeId, E
         .map_err(|_| Error::Syntax("invalid blank node label"))
 }
 
+struct StatementSink<F> {
+    output: F,
+    captures: Vec<Option<Triple>>,
+}
+
+impl<F> StatementSink<F> {
+    async fn emit<E>(&mut self, triple: Triple) -> Result<(), Error<E>>
+    where
+        F: AsyncFnMut(Triple) -> Result<(), E>,
+    {
+        match self.captures.last_mut() {
+            Some(slot @ None) => {
+                *slot = Some(triple);
+                Ok(())
+            }
+            Some(Some(previous)) if *previous == triple => Ok(()),
+            Some(Some(_)) => Err(Error::Syntax(
+                "triple term content emits more than one distinct triple",
+            )),
+            None => (self.output)(triple).await.map_err(Error::Sink),
+        }
+    }
+}
+
 async fn emit_attributes<F, E>(
     attributes: BTreeMap<String, String>,
     subject: &Subject,
     context: &Context,
     max_literal_bytes: usize,
-    sink: &mut F,
+    sink: &mut StatementSink<F>,
 ) -> Result<(), Error<E>>
 where
     F: AsyncFnMut(Triple) -> Result<(), E>,
@@ -672,9 +749,8 @@ where
             }
             Term::Literal(context.string(value))
         };
-        sink(Triple::new(subject.clone(), iri(predicate)?, object))
-            .await
-            .map_err(Error::Sink)?;
+        sink.emit(Triple::new(subject.clone(), iri(predicate)?, object))
+            .await?;
     }
     Ok(())
 }
@@ -815,6 +891,7 @@ impl Context {
 
 fn apply_context<E>(mut context: Context, attributes: &Attributes) -> Result<Context, Error<E>> {
     if let Some(version) = attributes.rdf_version.as_deref() {
+        context.triple_terms = version == "1.2";
         context.rdf12 = match version {
             "1.0" | "1.1" => false,
             "1.2" | "1.2-basic" => true,
@@ -885,7 +962,7 @@ fn register_id<E>(
 async fn emit_statement<F, E>(
     triple: Triple,
     reification: Option<Iri<String>>,
-    sink: &mut F,
+    sink: &mut StatementSink<F>,
 ) -> Result<(), Error<E>>
 where
     F: AsyncFnMut(Triple) -> Result<(), E>,
@@ -898,16 +975,15 @@ where
             ("object", triple.object().clone()),
             ("type", Term::Iri(iri(format!("{RDF}Statement"))?)),
         ] {
-            sink(Triple::new(
+            sink.emit(Triple::new(
                 identity.clone(),
                 iri(format!("{RDF}{predicate}"))?,
                 object,
             ))
-            .await
-            .map_err(Error::Sink)?;
+            .await?;
         }
     }
-    sink(triple).await.map_err(Error::Sink)
+    sink.emit(triple).await
 }
 
 fn fragment_free<E>(base: &Iri<String>) -> Result<Iri<String>, Error<E>> {

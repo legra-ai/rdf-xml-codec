@@ -51,7 +51,7 @@ async fn reads_typed_nodes_scoped_blanks_and_literals() {
 #[tokio::test]
 async fn refuses_unsupported_properties_and_bounds_document_bytes() {
     let xml = br#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:">
-       <r:Description r:about="urn:x"><e:p r:parseType="Triple"/></r:Description>
+       <r:Description r:about="urn:x"><e:p r:version="9.0"/></r:Description>
     </r:RDF>"#;
     let sink = async |_triple: Triple| Ok::<_, Infallible>(());
     assert!(matches!(
