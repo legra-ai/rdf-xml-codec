@@ -22,8 +22,7 @@ uses it as the subject of the contained properties. With
 `rdf:parseType="Collection"`, the reader emits lists in node order and
 retains one tail cell per open list.
 
-The reader serializes `rdf:parseType="Literal"` content as bounded
-`rdf:XMLLiteral` lexical forms with in-scope namespace bindings. This follows
+The reader serializes `rdf:parseType="Literal"` and unrecognized parseType values as bounded `rdf:XMLLiteral` lexical forms with in-scope namespace bindings. This follows
 the namespace-preserving serialization in the [RDF 1.1 syntax guidance](https://www.w3.org/TR/rdf11-xml/#parseTypeLiteralPropertyElt).
 The reader supports directional language-tagged literals using inherited
 `rdf:version` and `its:dir` for property text and attributes. Direction is

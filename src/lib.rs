@@ -508,12 +508,6 @@ where
                                     _ => "conflicting attributes on parseType property",
                                 }));
                             }
-                            if !matches!(
-                                parse_type,
-                                "Resource" | "Collection" | "Literal" | "Triple"
-                            ) {
-                                return Err(Error::Unsupported("rdf:parseType value"));
-                            }
                             if parse_type == "Triple" && context.triple_terms {
                                 if identity.reification.is_some() || identity.annotation.is_some() {
                                     return Err(Error::Syntax(
@@ -527,10 +521,12 @@ where
                                     predicate,
                                     context,
                                 })));
-                            } else if matches!(parse_type, "Literal" | "Triple") {
+                            } else if !matches!(parse_type, "Resource" | "Collection") {
+                                // The parseTypeOther production shares XML literal semantics.
+                                // Reserved Triple properties outside an enabled version still produce no triples.
                                 let subject = subject.clone();
                                 frames.push(Frame::XmlLiteral(Box::new(XmlLiteral {
-                                    emit: parse_type == "Literal",
+                                    emit: parse_type != "Triple",
                                     subject,
                                     predicate,
                                     identity,

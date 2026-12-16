@@ -732,3 +732,71 @@ async fn xml_literal_reescapes_inherited_namespace_values() {
     .unwrap();
     assert_eq!(count, 1);
 }
+
+#[tokio::test]
+async fn other_parse_types_follow_xml_literal_grammar() {
+    async fn decode(parse_type: &str, version: &str) -> Result<Vec<Triple>, Error<Infallible>> {
+        let xml = format!(
+            r#"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:e:" {version}>
+                <r:Description r:about="urn:s">
+                    <e:p r:parseType="{parse_type}" r:ID="statement">a&amp;<e:child>text</e:child></e:p>
+                </r:Description>
+            </r:RDF>"#
+        );
+        let mut triples = Vec::new();
+        read(xml.as_bytes(), &config(xml.len()), async |triple| {
+            triples.push(triple);
+            Ok(())
+        })
+        .await?;
+        Ok(triples)
+    }
+
+    for version in ["", r#"r:version="1.2""#] {
+        let explicit = decode("Literal", version).await.unwrap();
+        assert_eq!(explicit.len(), 5);
+        let primary = explicit
+            .iter()
+            .find(|triple| triple.predicate().as_str() == "urn:e:p")
+            .unwrap();
+        let Term::Literal(value) = primary.object() else {
+            panic!("expected XML literal")
+        };
+        assert_eq!(
+            value.metadata().datatype().as_str(),
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral"
+        );
+        assert!(value.lexical().contains("a&amp;"));
+        assert!(value.lexical().contains("<e:child"));
+        for other in ["FutureType", "literal", ""] {
+            assert_eq!(decode(other, version).await.unwrap(), explicit);
+        }
+    }
+}
+
+#[tokio::test]
+async fn reserved_triple_parse_type_keeps_its_version_gate() {
+    let fixture = include_str!("w3c/rdf12/rdf12-xml-tt-02.rdf");
+    for version in [
+        "",
+        r#"rdf:version="1.1""#,
+        r#"rdf:version="1.2-basic""#,
+        r#"rdf:version="1.2""#,
+    ] {
+        let input = fixture.replace(r#"rdf:version="1.2""#, version);
+        let mut triples = Vec::new();
+        read(input.as_bytes(), &config(input.len()), async |triple| {
+            triples.push(triple);
+            Ok::<_, Infallible>(())
+        })
+        .await
+        .unwrap();
+        if version == r#"rdf:version="1.2""# {
+            assert!(
+                matches!(triples.as_slice(), [triple] if matches!(triple.object(), Term::Triple(_)))
+            );
+        } else {
+            assert!(triples.is_empty(), "{version}");
+        }
+    }
+}
