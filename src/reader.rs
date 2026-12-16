@@ -1,6 +1,6 @@
 //! The pull reader: one XML event read per scheduled-triple shortfall.
 
-use quick_xml::NsReader;
+use quick_xml::Reader;
 use rdf_structural_model::Triple;
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader, Take};
 
@@ -11,7 +11,7 @@ use crate::{Config, Error};
 /// The source may read ahead by at most one buffer of this size.
 const READ_AHEAD_BYTES: usize = 8192;
 
-type Source<R> = NsReader<EventInput<BufReader<Take<R>>>>;
+type Source<R> = Reader<EventInput<BufReader<Take<R>>>>;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum State {
@@ -42,7 +42,7 @@ pub struct RdfXmlReader<R> {
 impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     pub fn new(source: R, config: Config) -> Self {
         let limit = config.max_bytes.get() as u64;
-        let mut source = NsReader::from_reader(EventInput::new(BufReader::with_capacity(
+        let mut source = Reader::from_reader(EventInput::new(BufReader::with_capacity(
             READ_AHEAD_BYTES,
             source.take(limit.saturating_add(1)),
         )));
@@ -102,6 +102,6 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
             quick_xml::Error::Io(error) => Error::Io(error),
             error => Error::Xml(error),
         })?;
-        self.document.handle(event, self.source.resolver())
+        self.document.handle(event)
     }
 }

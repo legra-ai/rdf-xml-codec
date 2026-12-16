@@ -4,11 +4,11 @@ mod end;
 mod start;
 
 use quick_xml::events::Event;
-use quick_xml::name::NamespaceResolver;
 use rdf_structural_model::{Literal, Term, Triple};
 
 use crate::emission::Output;
 use crate::frame::Frame;
+use crate::scopes::NamespaceScopes;
 use crate::terms::{IdRegistry, check_text, iri, xml_whitespace};
 use crate::{Config, Error, RDF};
 
@@ -27,6 +27,7 @@ pub(crate) struct Document {
     anonymous_nodes: usize,
     ids: IdRegistry,
     declaration_seen: bool,
+    scopes: NamespaceScopes,
     pub(crate) output: Output,
 }
 
@@ -40,22 +41,31 @@ impl Document {
             anonymous_nodes: 0,
             ids,
             declaration_seen: false,
+            scopes: NamespaceScopes::new(),
             output: Output::default(),
         }
     }
 
     /// Apply one XML event, scheduling the triples it completes.
-    pub(crate) fn handle(
-        &mut self,
-        event: Event<'_>,
-        resolver: &NamespaceResolver,
-    ) -> Result<Progress, Error> {
+    pub(crate) fn handle(&mut self, event: Event<'_>) -> Result<Progress, Error> {
+        if let Event::Start(element) = &event {
+            self.scopes.enter(element)?;
+        }
+        let closes = matches!(event, Event::End(_));
+        let progress = self.dispatch(event)?;
+        if closes {
+            self.scopes.leave();
+        }
+        Ok(progress)
+    }
+
+    fn dispatch(&mut self, event: Event<'_>) -> Result<Progress, Error> {
         if let Some(Frame::XmlLiteral(_)) = self.frames.last() {
-            self.xml_literal(event, resolver)?;
+            self.xml_literal(event)?;
             return Ok(Progress::Reading);
         }
         match event {
-            Event::Start(element) => self.start(&element, resolver)?,
+            Event::Start(element) => self.start(&element)?,
             Event::End(_) => self.end()?,
             Event::Text(value) => {
                 check_text(value.as_ref())?;
@@ -113,7 +123,7 @@ impl Document {
         Ok(Progress::Reading)
     }
 
-    fn xml_literal(&mut self, event: Event<'_>, resolver: &NamespaceResolver) -> Result<(), Error> {
+    fn xml_literal(&mut self, event: Event<'_>) -> Result<(), Error> {
         let config = &self.config;
         let remaining_depth = config.max_depth.saturating_sub(self.frames.len());
         let Some(Frame::XmlLiteral(literal)) = self.frames.last_mut() else {
@@ -121,7 +131,7 @@ impl Document {
         };
         if !literal.fragment.consume(
             event,
-            resolver,
+            &self.scopes,
             config.max_literal_bytes,
             remaining_depth,
             config.max_depth,

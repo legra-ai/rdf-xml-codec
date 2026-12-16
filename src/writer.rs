@@ -2,16 +2,16 @@
 
 use std::num::NonZeroUsize;
 
-use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, LiteralFacets, Subject, Term, Triple};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::attributes::{ncname_char, ncname_start, reserved_rdf_name};
-use crate::{RDF, Syntax, XML};
+use self::names::Names;
 
-const START: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n";
-const START_RDF12: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:its=\"http://www.w3.org/2005/11/its\" rdf:version=\"1.2\" its:version=\"2.0\">\n";
-const END: &[u8] = b"</rdf:RDF>\n";
+mod names;
+
+/// The `xml` prefix is predeclared by XML and never bound in the writer's
+/// prefix map, whose RDF/XML syntax refuses reserved `xml` labels.
+const XML_LANG: &str = "xml:lang";
 // The wrapper and two element levels per description must fit the default
 // reader's 64-element depth budget.
 const MAX_TRIPLE_TERM_DEPTH: usize = 30;
@@ -23,6 +23,8 @@ pub enum WriteError {
     Io(#[from] std::io::Error),
     #[error("RDF/XML statement fragment exceeds {limit} bytes")]
     FragmentLimit { limit: usize },
+    #[error("RDF/XML cannot write predicate <{predicate}> as an XML element name")]
+    UnwritablePredicate { predicate: String },
     #[error("RDF/XML cannot write this value: {0}")]
     Unsupported(&'static str),
     #[error("the writer stopped during an earlier output operation")]
@@ -38,6 +40,7 @@ pub enum WriteError {
 pub struct Writer<W> {
     sink: W,
     fragment: Fragment,
+    names: Names,
     rdf12: bool,
     started: bool,
     stopped: bool,
@@ -62,6 +65,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
                 bytes: Vec::new(),
                 limit: max_fragment_bytes.get(),
             },
+            names: Names::new(rdf12),
             rdf12,
             started: false,
             stopped: false,
@@ -74,11 +78,11 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
             return Err(WriteError::Stopped);
         }
         self.fragment.bytes.clear();
-        self.fragment.description(triple, self.rdf12, 0)?;
+        self.fragment
+            .description(triple, &self.names, self.rdf12, 0)?;
         self.stopped = true;
         if !self.started {
-            let start = if self.rdf12 { START_RDF12 } else { START };
-            self.sink.write_all(start).await?;
+            self.sink.write_all(self.names.start.as_bytes()).await?;
             self.started = true;
         }
         self.sink.write_all(&self.fragment.bytes).await?;
@@ -92,10 +96,9 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
             return Err(WriteError::Stopped);
         }
         if !self.started {
-            let start = if self.rdf12 { START_RDF12 } else { START };
-            self.sink.write_all(start).await?;
+            self.sink.write_all(self.names.start.as_bytes()).await?;
         }
-        self.sink.write_all(END).await?;
+        self.sink.write_all(self.names.end.as_bytes()).await?;
         self.sink.flush().await?;
         Ok(self.sink)
     }
@@ -124,6 +127,7 @@ impl Fragment {
     fn description(
         &mut self,
         triple: &Triple,
+        names: &Names,
         rdf12: bool,
         depth: usize,
     ) -> Result<(), WriteError> {
@@ -131,40 +135,41 @@ impl Fragment {
         if predicate.len() > self.limit - self.bytes.len() {
             return Err(WriteError::FragmentLimit { limit: self.limit });
         }
-        let syntax = if rdf12 { Syntax::Rdf12 } else { Syntax::Rdf11 };
-        let (namespace, local) = predicate_name(predicate, syntax)?;
-        self.put("<rdf:Description")?;
+        let property = names.property(predicate)?;
+        let element = property.qname();
+        self.put("<")?;
+        self.put(&names.description)?;
         match triple.subject() {
-            Subject::Iri(iri) => self.attr("rdf:about", iri.as_str())?,
-            Subject::BlankNode(blank) => self.blank(blank)?,
+            Subject::Iri(iri) => self.attr(&names.about, iri.as_str())?,
+            Subject::BlankNode(blank) => self.blank(&names.node_id, blank)?,
             Subject::Extension(never) => match *never {},
         }
-        self.put("><p:")?;
-        self.put(local)?;
-        self.attr("xmlns:p", namespace)?;
+        self.put("><")?;
+        self.put(&element)?;
+        if let Some((name, namespace)) = property.declaration() {
+            self.attr(&name, namespace)?;
+        }
         match triple.object() {
             Term::Iri(iri) => {
-                self.attr("rdf:resource", iri.as_str())?;
+                self.attr(&names.resource, iri.as_str())?;
                 self.put("/>")?;
             }
             Term::BlankNode(blank) => {
-                self.blank(blank)?;
+                self.blank(&names.node_id, blank)?;
                 self.put("/>")?;
             }
             Term::Literal(literal) => {
                 match literal.metadata().facets() {
                     LiteralFacets::None => {
-                        self.attr("rdf:datatype", literal.metadata().datatype().as_str())?
+                        self.attr(&names.datatype, literal.metadata().datatype().as_str())?
                     }
-                    LiteralFacets::Language(language) => {
-                        self.attr("xml:lang", language.as_str())?
-                    }
+                    LiteralFacets::Language(language) => self.attr(XML_LANG, language.as_str())?,
                     LiteralFacets::Directional {
                         language,
                         direction,
                     } if rdf12 => {
-                        self.attr("xml:lang", language.as_str())?;
-                        self.attr("its:dir", direction.as_str())?;
+                        self.attr(XML_LANG, language.as_str())?;
+                        self.attr(&names.its_dir, direction.as_str())?;
                     }
                     LiteralFacets::Directional { .. } => {
                         return Err(WriteError::Unsupported("directional literal"));
@@ -172,26 +177,28 @@ impl Fragment {
                 }
                 self.put(">")?;
                 self.escape(literal.lexical(), false)?;
-                self.close_property(local)?;
+                self.close_property(&element)?;
             }
             Term::Triple(inner) if rdf12 => {
                 if depth == MAX_TRIPLE_TERM_DEPTH {
                     return Err(WriteError::Unsupported("triple term nesting exceeds 30"));
                 }
-                self.attr("rdf:parseType", "Triple")?;
+                self.attr(&names.parse_type, "Triple")?;
                 self.put(">")?;
-                self.description(inner, rdf12, depth + 1)?;
-                self.close_property(local)?;
+                self.description(inner, names, rdf12, depth + 1)?;
+                self.close_property(&element)?;
             }
             Term::Triple(_) => return Err(WriteError::Unsupported("triple term")),
             Term::Extension(never) => match *never {},
         }
-        self.put("</rdf:Description>\n")
+        self.put("</")?;
+        self.put(&names.description)?;
+        self.put(">\n")
     }
 
-    fn close_property(&mut self, local: &str) -> Result<(), WriteError> {
-        self.put("</p:")?;
-        self.put(local)?;
+    fn close_property(&mut self, element: &str) -> Result<(), WriteError> {
+        self.put("</")?;
+        self.put(element)?;
         self.put(">")
     }
 
@@ -203,8 +210,10 @@ impl Fragment {
         self.put("\"")
     }
 
-    fn blank(&mut self, blank: &BlankNodeId) -> Result<(), WriteError> {
-        self.put(" rdf:nodeID=\"b")?;
+    fn blank(&mut self, name: &str, blank: &BlankNodeId) -> Result<(), WriteError> {
+        self.put(" ")?;
+        self.put(name)?;
+        self.put("=\"b")?;
         self.hex(blank.scope().as_str())?;
         self.put("_")?;
         self.hex(blank.label())?;
@@ -248,34 +257,4 @@ impl Fragment {
         }
         self.put(&text[run..])
     }
-}
-
-fn predicate_name(iri: &str, syntax: Syntax) -> Result<(&str, &str), WriteError> {
-    if let Some(local) = iri.strip_prefix(RDF)
-        && (matches!(local, "li" | "Description") || reserved_rdf_name(local, syntax))
-    {
-        return Err(WriteError::Unsupported("reserved RDF predicate name"));
-    }
-    let suffix_start = iri
-        .char_indices()
-        .rev()
-        .find_map(|(index, character)| {
-            (!ncname_char(character)).then_some(index + character.len_utf8())
-        })
-        .unwrap_or(0);
-    for (index, character) in iri[suffix_start..].char_indices() {
-        if !ncname_start(character) {
-            continue;
-        }
-        let (namespace, local) = iri.split_at(suffix_start + index);
-        if namespace != XML
-            && namespace != "http://www.w3.org/2000/xmlns/"
-            && Iri::parse(namespace).is_ok()
-        {
-            return Ok((namespace, local));
-        }
-    }
-    Err(WriteError::Unsupported(
-        "predicate without a supported XML name split",
-    ))
 }

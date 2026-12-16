@@ -48,7 +48,7 @@ impl Document {
             *members += 1;
             iri(format!("{RDF}_{members}"))?
         } else {
-            iri(element.name.clone())?
+            element.name.clone()
         };
         let identity = self.statement_identity(attrs, &context)?;
         let head = Head {

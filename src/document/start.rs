@@ -1,11 +1,11 @@
 //! Start-element handling: the document element and node elements.
 
+use iri_rfc3987::Iri;
 use quick_xml::events::BytesStart;
-use quick_xml::name::NamespaceResolver;
 use rdf_structural_model::{Subject, Term, Triple};
 
 use super::Document;
-use crate::attributes::{Attributes, expanded, reserved_rdf_name};
+use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
 use crate::frame::Frame;
 use crate::terms::{blank, fresh_blank, iri, resolve, subject_term, xml_whitespace};
@@ -15,35 +15,27 @@ mod property;
 
 /// The expanded name of a start element and its classified attributes.
 pub(super) struct Element {
-    name: String,
+    name: Iri<String>,
     attributes: Attributes,
 }
 
 impl Element {
     fn rdf_name(&self) -> Option<&str> {
-        self.name.strip_prefix(RDF)
+        self.name.as_str().strip_prefix(RDF)
     }
 }
 
 impl Document {
-    pub(super) fn start(
-        &mut self,
-        element: &BytesStart<'_>,
-        resolver: &NamespaceResolver,
-    ) -> Result<(), Error> {
+    pub(super) fn start(&mut self, element: &BytesStart<'_>) -> Result<(), Error> {
         if self.frames.len() == self.config.max_depth {
             return Err(Error::DepthLimit {
                 limit: self.config.max_depth,
             });
         }
-        // Parse the attributes first: this validates the element's namespace
-        // declarations before `expanded` relies on them.
-        let attributes = Attributes::parse(resolver, element, self.config.syntax)?;
-        let (namespace, local) = resolver.resolve_element(element.name());
-        let (namespace, local) = expanded(namespace, local.as_ref())?;
+        let name = self.scopes.element(element.name())?.qualified()?;
         let element = Element {
-            name: format!("{namespace}{local}"),
-            attributes,
+            name: name.into_iri(),
+            attributes: Attributes::parse(&self.scopes, element, self.config.syntax)?,
         };
         if self.frames.is_empty() && self.root_found {
             return Err(Error::Syntax("expected exactly one document element"));
@@ -142,7 +134,7 @@ impl Document {
             self.output.triple(Triple::new(
                 subject.clone(),
                 iri(RDF_TYPE.to_owned())?,
-                Term::Iri(iri(element.name)?),
+                Term::Iri(element.name),
             ));
         }
         self.output.attributes(

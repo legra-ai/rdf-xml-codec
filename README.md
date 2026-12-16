@@ -56,7 +56,9 @@ The first writer emits one bounded RDF/XML description per triple. It awaits
 the Tokio sink before accepting another triple and writes a valid empty
 document on finish. It encodes scoped blank identifiers without a document
 map and reports unsupported RDF terms or predicate names before emitting the
-fragment. Cancellation or an I/O error stops the writer because the sink may
+fragment. Namespace prefixes, QName expansion, and predicate abbreviation use
+[`iri-namespace`](https://crates.io/crates/iri-namespace) prefix maps; a
+predicate without an XML element name is a typed `WriteError::UnwritablePredicate`. Cancellation or an I/O error stops the writer because the sink may
 already contain partial XML.
 
 `Writer::new` produces RDF 1.1 output. `Writer::new_rdf12` emits RDF 1.2
