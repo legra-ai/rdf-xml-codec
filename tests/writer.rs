@@ -165,3 +165,73 @@ async fn rdf12_writer_round_trips_directional_literals() {
     .unwrap();
     assert_eq!(statements, [triple]);
 }
+
+#[tokio::test]
+async fn rdf12_writer_round_trips_nested_triple_terms_without_asserting_them() {
+    let inner = Triple::new(
+        Subject::Iri(iri("urn:a")),
+        iri("urn:b"),
+        Term::Iri(iri("urn:c")),
+    );
+    let quoted = Triple::new(
+        Subject::Iri(iri("urn:s")),
+        iri("urn:p"),
+        Term::Triple(Box::new(inner)),
+    );
+    let outer = Triple::new(
+        Subject::Iri(iri("urn:d")),
+        iri("urn:e"),
+        Term::Triple(Box::new(quoted)),
+    );
+    let mut writer = Writer::new(Vec::new(), bound(4096));
+    assert!(matches!(
+        writer.write(&outer).await,
+        Err(WriteError::Unsupported("triple term"))
+    ));
+    let mut writer = Writer::new_rdf12(Vec::new(), bound(4096));
+    writer.write(&outer).await.unwrap();
+    let output = writer.finish().await.unwrap();
+    assert_eq!(
+        std::str::from_utf8(&output)
+            .unwrap()
+            .matches("rdf:parseType=\"Triple\"")
+            .count(),
+        2
+    );
+    let config = Config::new(iri("urn:scope"), iri("urn:base"), bound(output.len()));
+    let mut statements = Vec::new();
+    read(output.as_slice(), &config, async |statement| {
+        statements.push(statement);
+        Ok::<_, Infallible>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(statements, [outer]);
+}
+
+#[tokio::test]
+async fn rdf12_writer_checks_triple_depth_before_emitting_bytes() {
+    let mut triple = Triple::new(
+        Subject::Iri(iri("urn:s")),
+        iri("urn:p"),
+        Term::Iri(iri("urn:o")),
+    );
+    for _ in 0..31 {
+        triple = Triple::new(
+            Subject::Iri(iri("urn:s")),
+            iri("urn:p"),
+            Term::Triple(Box::new(triple)),
+        );
+    }
+    let mut writer = Writer::new_rdf12(Vec::new(), bound(65536));
+    assert!(matches!(
+        writer.write(&triple).await,
+        Err(WriteError::Unsupported("triple term nesting exceeds 30"))
+    ));
+    let doc = writer.finish().await.unwrap();
+    assert!(
+        !std::str::from_utf8(&doc)
+            .unwrap()
+            .contains("rdf:Description")
+    );
+}

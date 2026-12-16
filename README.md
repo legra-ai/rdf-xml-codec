@@ -49,7 +49,9 @@ already contain partial XML.
 `Writer::new` produces RDF 1.1 output. `Writer::new_rdf12` emits RDF 1.2
 and ITS version declarations and writes directional literals with
 `xml:lang` and `its:dir`. The reader round-trip test verifies that both
-language and direction survive. The writer still refuses triple terms.
+language and direction survive. The RDF 1.2 writer also emits nested-node `rdf:parseType="Triple"` syntax
+using the same grammar as the pinned reader fixtures. It allows up to 30
+nested triple terms so its output fits the default reader depth budget.
 
 The reader expands `rdf:li` to numbered RDF container predicates with a
 counter scoped to the containing node. The [W3C qualification inventory](tests/w3c/SOURCE.md)
