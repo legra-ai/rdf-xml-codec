@@ -8,6 +8,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use crate::{RDF, XML, ascii_name};
 
 const START: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n";
+const START_RDF12: &[u8] = b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:its=\"http://www.w3.org/2005/11/its\" rdf:version=\"1.2\" its:version=\"2.0\">\n";
 const END: &[u8] = b"</rdf:RDF>\n";
 
 /// A statement that cannot be rendered, an output limit, or a sink failure.
@@ -32,19 +33,31 @@ pub enum WriteError {
 pub struct Writer<W> {
     sink: W,
     fragment: Fragment,
+    rdf12: bool,
     started: bool,
     stopped: bool,
 }
 
 impl<W: AsyncWrite + Unpin> Writer<W> {
-    /// The fragment bound does not include the fixed document opening and closing tags.
+    /// Write RDF 1.1. The fragment bound excludes the fixed document tags.
     pub fn new(sink: W, max_fragment_bytes: NonZeroUsize) -> Self {
+        Self::with_version(sink, max_fragment_bytes, false)
+    }
+
+    /// Write RDF 1.2 with ITS metadata for directional literals.
+    /// The fragment bound excludes the fixed document tags.
+    pub fn new_rdf12(sink: W, max_fragment_bytes: NonZeroUsize) -> Self {
+        Self::with_version(sink, max_fragment_bytes, true)
+    }
+
+    fn with_version(sink: W, max_fragment_bytes: NonZeroUsize, rdf12: bool) -> Self {
         Self {
             sink,
             fragment: Fragment {
                 bytes: Vec::new(),
                 limit: max_fragment_bytes.get(),
             },
+            rdf12,
             started: false,
             stopped: false,
         }
@@ -56,10 +69,11 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
             return Err(WriteError::Stopped);
         }
         self.fragment.bytes.clear();
-        self.fragment.description(triple)?;
+        self.fragment.description(triple, self.rdf12)?;
         self.stopped = true;
         if !self.started {
-            self.sink.write_all(START).await?;
+            let start = if self.rdf12 { START_RDF12 } else { START };
+            self.sink.write_all(start).await?;
             self.started = true;
         }
         self.sink.write_all(&self.fragment.bytes).await?;
@@ -73,7 +87,8 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
             return Err(WriteError::Stopped);
         }
         if !self.started {
-            self.sink.write_all(START).await?;
+            let start = if self.rdf12 { START_RDF12 } else { START };
+            self.sink.write_all(start).await?;
         }
         self.sink.write_all(END).await?;
         self.sink.flush().await?;
@@ -100,7 +115,7 @@ impl Fragment {
         Ok(())
     }
 
-    fn description(&mut self, triple: &Triple) -> Result<(), WriteError> {
+    fn description(&mut self, triple: &Triple, rdf12: bool) -> Result<(), WriteError> {
         let (namespace, local) = predicate_name(triple.predicate().as_str())?;
         self.put("<rdf:Description")?;
         match triple.subject() {
@@ -127,6 +142,13 @@ impl Fragment {
                     }
                     LiteralFacets::Language(language) => {
                         self.attr("xml:lang", language.as_str())?
+                    }
+                    LiteralFacets::Directional {
+                        language,
+                        direction,
+                    } if rdf12 => {
+                        self.attr("xml:lang", language.as_str())?;
+                        self.attr("its:dir", direction.as_str())?;
                     }
                     LiteralFacets::Directional { .. } => {
                         return Err(WriteError::Unsupported("directional literal"));

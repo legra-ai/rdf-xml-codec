@@ -46,6 +46,11 @@ map and reports unsupported RDF terms or predicate names before emitting the
 fragment. Cancellation or an I/O error stops the writer because the sink may
 already contain partial XML.
 
+`Writer::new` produces RDF 1.1 output. `Writer::new_rdf12` emits RDF 1.2
+and ITS version declarations and writes directional literals with
+`xml:lang` and `its:dir`. The reader round-trip test verifies that both
+language and direction survive. The writer still refuses triple terms.
+
 The reader expands `rdf:li` to numbered RDF container predicates with a
 counter scoped to the containing node. The [W3C qualification inventory](tests/w3c/SOURCE.md)
 records 197 executed manifest entries across RDF 1.1 and the RDF 1.2 additions,
