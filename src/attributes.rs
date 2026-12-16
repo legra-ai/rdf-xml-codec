@@ -64,8 +64,17 @@ impl Attributes {
                         continue;
                     }
                     let (namespace, local) = expanded(namespace, local)?;
-                    let predicate = format!("{namespace}{local}");
-                    match (predicate.strip_prefix(RDF), namespace.as_ref(), local) {
+                    // Classify by expanded IRI: a namespace extending the RDF
+                    // namespace can still spell an RDF syntax name.
+                    let rdf_local: Option<Cow<'_, str>> =
+                        namespace.strip_prefix(RDF).map(|rest| {
+                            if rest.is_empty() {
+                                Cow::Borrowed(local)
+                            } else {
+                                Cow::Owned(format!("{rest}{local}"))
+                            }
+                        });
+                    match (rdf_local.as_deref(), namespace.as_ref(), local) {
                         (Some("about"), _, _) => &mut result.about,
                         (Some("nodeID"), _, _) => &mut result.node_id,
                         (Some("ID"), _, _) => &mut result.id,
@@ -91,6 +100,10 @@ impl Attributes {
                             return Err(Error::Syntax("reserved RDF attribute"));
                         }
                         _ => {
+                            let mut predicate =
+                                String::with_capacity(namespace.len() + local.len());
+                            predicate.push_str(&namespace);
+                            predicate.push_str(local);
                             if result
                                 .properties
                                 .insert(predicate, value.into_owned())
@@ -134,7 +147,9 @@ pub(crate) fn expanded<'a>(
     let ResolveResult::Bound(namespace) = namespace else {
         return Err(Error::Syntax("expected a namespace-qualified name"));
     };
-    let namespace = normalize_namespace(namespace.0)?;
+    // Every bound namespace was declared by an element whose declarations
+    // `Attributes::parse` validates before any of its statements are emitted.
+    let namespace = normalized_namespace(namespace.0)?;
     let local = check_text(local)?;
     if !ncname(local) {
         return Err(Error::Syntax("invalid XML local name"));
@@ -142,12 +157,16 @@ pub(crate) fn expanded<'a>(
     Ok((namespace, local))
 }
 
-pub(crate) fn normalize_namespace(raw: &str) -> Result<Cow<'_, str>, Error> {
-    let namespace = Attribute {
+fn normalized_namespace(raw: &str) -> Result<Cow<'_, str>, Error> {
+    Ok(Attribute {
         key: QName("xmlns"),
         value: Cow::Borrowed(raw),
     }
-    .normalized_value(XmlVersion::Explicit1_0)?;
+    .normalized_value(XmlVersion::Explicit1_0)?)
+}
+
+pub(crate) fn normalize_namespace(raw: &str) -> Result<Cow<'_, str>, Error> {
+    let namespace = normalized_namespace(raw)?;
     check_text(&namespace)?;
     IriRef::parse(&namespace).map_err(|_| Error::Syntax("invalid namespace IRI reference"))?;
     Ok(namespace)

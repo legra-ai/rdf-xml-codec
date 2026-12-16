@@ -20,6 +20,12 @@ quick-xml = { version = "0.42.0", features = ["async-tokio"] }
 tokio = { version = "1", features = ["io-util"] }
 
 [dev-dependencies]
+criterion = { version = "0.8.2", default-features = false }
+oxrdfxml = { version = "0.2.6", features = ["async-tokio", "rdf-12"] }
 oxrdf = { version = "0.3.6", features = ["rdf-12"] }
 oxttl = { version = "0.2.6", features = ["rdf-12"] }
 tokio = { version = "1", features = ["io-util", "rt", "macros"] }
+
+[[bench]]
+name = "oxigraph_comparison"
+harness = false
