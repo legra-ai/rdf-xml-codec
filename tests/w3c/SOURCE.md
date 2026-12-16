@@ -39,6 +39,10 @@ instead names a property-element list and describes a synthetic enclosing node.
 The reader tests qualify the pinned node-element form. A property-list form
 defined by a later draft would need its own expected-graph fixtures.
 
+The reader runner selects the document grammar for each manifest. The 166
+RDF 1.1 cases use `Syntax::Rdf11`, and the 31 RDF 1.2 additions use
+`Syntax::Rdf12`. Both grammar selections retain their checked-in outcomes.
+
 ## Writer qualification
 
 The writer regression starts from each positive manifest's expected N-Triples

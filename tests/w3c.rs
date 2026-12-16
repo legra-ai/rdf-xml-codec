@@ -11,7 +11,7 @@ use oxrdf::{
     NamedOrBlankNodeRef, Term, TermRef, Triple, dataset::CanonicalizationAlgorithm, vocab::rdf,
 };
 use rdf_structural_model as model;
-use rdf_xml_codec::{Config, Error};
+use rdf_xml_codec::{Config, Error, Syntax};
 
 const W3C: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/w3c");
 const MF: &str = "http://www.w3.org/2001/sw/DataAccess/tests/test-manifest#";
@@ -66,11 +66,20 @@ fn model_iri(iri: &str) -> Iri<String> {
 // Production input is streamed. These small fixture graphs are collected only
 // to compare RDF sets up to a consistent renaming of blank nodes.
 async fn actual(xml: &[u8], base: &str) -> Result<Graph, Error<Infallible>> {
+    actual_with_syntax(xml, base, Syntax::Rdf12).await
+}
+
+async fn actual_with_syntax(
+    xml: &[u8],
+    base: &str,
+    syntax: Syntax,
+) -> Result<Graph, Error<Infallible>> {
     let cfg = Config::new(
         model_iri("urn:w3c:scope"),
         model_iri(base),
         NonZeroUsize::new(8 * 1024 * 1024).unwrap(),
-    );
+    )
+    .with_syntax(syntax);
     let mut graph = Graph::new();
     rdf_xml_codec::read(xml, &cfg, async |triple| {
         graph.insert(&convert(triple));
@@ -204,7 +213,15 @@ async fn qualify(revision: &str, expected_count: usize) -> BTreeMap<String, &'st
                 .collect::<Result<Graph, _>>()
                 .unwrap_or_else(|e| panic!("reference {} is invalid: {e}", case.name))
         });
-        let result = match (actual(&xml, case.action).await, reference) {
+        let syntax = if revision == "rdf11" {
+            Syntax::Rdf11
+        } else {
+            Syntax::Rdf12
+        };
+        let result = match (
+            actual_with_syntax(&xml, case.action, syntax).await,
+            reference,
+        ) {
             (Ok(mut actual), Some(mut expected)) => {
                 actual.canonicalize(CanonicalizationAlgorithm::Unstable);
                 expected.canonicalize(CanonicalizationAlgorithm::Unstable);

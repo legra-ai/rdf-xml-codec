@@ -27,6 +27,13 @@ the namespace-preserving serialization in the [RDF 1.1 syntax guidance](https://
 The reader supports directional language-tagged literals using inherited
 `rdf:version` and `its:dir` for property text and attributes. Direction is
 enabled by `1.2` or `1.2-basic` and requires a language tag.
+The reader defaults to the RDF 1.2 grammar. Select
+`Config::with_syntax(Syntax::Rdf11)` for RDF 1.1 input. In that grammar,
+`rdf:parseType="Triple"` produces an XML literal under the
+[parseTypeOther rule](https://www.w3.org/TR/rdf-syntax-grammar/#parseTypeOtherPropertyElt).
+The RDF 1.2 version and annotation attributes and the ITS direction metadata
+have no special processing in RDF 1.1.
+
 The reader supports the nested-node `rdf:parseType="Triple"` syntax in the
 pinned RDF 1.2 fixtures. Under `rdf:version="1.2"`, the innermost graph must
 contain one distinct triple, which becomes the property object without

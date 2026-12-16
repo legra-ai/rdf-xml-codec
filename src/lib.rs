@@ -26,6 +26,14 @@ mod event_input;
 mod xml_literal;
 use event_input::EventInput;
 
+/// RDF/XML grammar selected for an input document.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Syntax {
+    Rdf11,
+    #[default]
+    Rdf12,
+}
+
 /// The document's blank node scope, initial base, and byte budget.
 pub struct Config {
     scope: Iri<String>,
@@ -34,6 +42,7 @@ pub struct Config {
     max_event_bytes: usize,
     max_literal_bytes: usize,
     max_depth: usize,
+    syntax: Syntax,
 }
 
 impl Config {
@@ -45,8 +54,15 @@ impl Config {
             max_event_bytes: 128 * 1024,
             max_literal_bytes: 1024 * 1024,
             max_depth: 64,
+            syntax: Syntax::Rdf12,
         }
     }
+    /// Select the grammar. By default RDF 1.2 extension rules apply.
+    pub const fn with_syntax(mut self, syntax: Syntax) -> Self {
+        self.syntax = syntax;
+        self
+    }
+
     /// Set the per-event input budget and the decoded literal byte budget.
     pub const fn with_state_limits(
         mut self,
@@ -270,7 +286,7 @@ where
                 let (namespace, local) = resolver.resolve_element(element.name());
                 let (namespace, local) = expanded(namespace, local.as_ref())?;
                 let namespace = namespace.as_ref();
-                let attrs = attributes(resolver, &element)?;
+                let attrs = attributes(resolver, &element, config.syntax)?;
                 if frames.is_empty() && root_found {
                     return Err(Error::Syntax("expected exactly one document element"));
                 }
@@ -365,7 +381,7 @@ where
                         };
                         if (namespace, local) != (RDF, "Description") {
                             if namespace == RDF
-                                && matches!(
+                                && (matches!(
                                     local,
                                     "RDF"
                                         | "ID"
@@ -374,12 +390,11 @@ where
                                         | "resource"
                                         | "nodeID"
                                         | "datatype"
-                                        | "version"
                                         | "li"
                                         | "aboutEach"
                                         | "aboutEachPrefix"
                                         | "bagID"
-                                )
+                                ) || (config.syntax == Syntax::Rdf12 && local == "version"))
                             {
                                 return Err(Error::Syntax("reserved RDF node name"));
                             }
@@ -523,10 +538,10 @@ where
                                 })));
                             } else if !matches!(parse_type, "Resource" | "Collection") {
                                 // The parseTypeOther production shares XML literal semantics.
-                                // Reserved Triple properties outside an enabled version still produce no triples.
+                                // Triple is reserved only in the RDF 1.2 grammar.
                                 let subject = subject.clone();
                                 frames.push(Frame::XmlLiteral(Box::new(XmlLiteral {
-                                    emit: parse_type != "Triple",
+                                    emit: config.syntax == Syntax::Rdf11 || parse_type != "Triple",
                                     subject,
                                     predicate,
                                     identity,
@@ -796,6 +811,7 @@ where
 fn attributes<E>(
     resolver: &NamespaceResolver,
     element: &BytesStart<'_>,
+    syntax: Syntax,
 ) -> Result<Attributes, Error<E>> {
     let mut result = Attributes::default();
     for attr in element.attributes() {
@@ -829,11 +845,13 @@ fn attributes<E>(
                     (RDF, "resource") => &mut result.resource,
                     (RDF, "datatype") => &mut result.datatype,
                     (RDF, "parseType") => &mut result.parse_type,
-                    (RDF, "annotation") => &mut result.annotation,
-                    (RDF, "annotationNodeID") => &mut result.annotation_node_id,
-                    (RDF, "version") => &mut result.rdf_version,
-                    (ITS, "dir") => &mut result.direction,
-                    (ITS, "version") => &mut result.its_version,
+                    (RDF, "annotation") if syntax == Syntax::Rdf12 => &mut result.annotation,
+                    (RDF, "annotationNodeID") if syntax == Syntax::Rdf12 => {
+                        &mut result.annotation_node_id
+                    }
+                    (RDF, "version") if syntax == Syntax::Rdf12 => &mut result.rdf_version,
+                    (ITS, "dir") if syntax == Syntax::Rdf12 => &mut result.direction,
+                    (ITS, "version") if syntax == Syntax::Rdf12 => &mut result.its_version,
                     (
                         RDF,
                         "RDF" | "Description" | "li" | "aboutEach" | "aboutEachPrefix" | "bagID",
