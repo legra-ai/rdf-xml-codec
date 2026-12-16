@@ -8,6 +8,7 @@ use rdf_structural_model::{Literal, Term, Triple};
 
 use crate::emission::Output;
 use crate::frame::Frame;
+use crate::local_entities::LocalEntities;
 use crate::scopes::NamespaceScopes;
 use crate::terms::{IdRegistry, check_text, iri, xml_whitespace};
 use crate::{Config, Error, RDF};
@@ -28,6 +29,8 @@ pub(crate) struct Document {
     ids: IdRegistry,
     declaration_seen: bool,
     scopes: NamespaceScopes,
+    doctype_seen: bool,
+    entities: LocalEntities,
     pub(crate) output: Output,
 }
 
@@ -42,6 +45,8 @@ impl Document {
             ids,
             declaration_seen: false,
             scopes: NamespaceScopes::new(),
+            doctype_seen: false,
+            entities: LocalEntities::default(),
             output: Output::default(),
         }
     }
@@ -49,7 +54,9 @@ impl Document {
     /// Apply one XML event, scheduling the triples it completes.
     pub(crate) fn handle(&mut self, event: Event<'_>) -> Result<Progress, Error> {
         if let Event::Start(element) = &event {
-            self.scopes.enter(element)?;
+            self.entities
+                .check_start(element, self.config.max_event_bytes)?;
+            self.scopes.enter(element, &self.entities)?;
         }
         let closes = matches!(event, Event::End(_));
         let progress = self.dispatch(event)?;
@@ -82,18 +89,18 @@ impl Document {
                 if !matches!(self.frames.last(), Some(Frame::Property(_))) {
                     return Err(Error::Syntax("entity reference outside a property"));
                 }
-                let character = match value.resolve_char_ref()? {
-                    Some(character) => character,
-                    None => match value.as_ref() {
-                        "lt" => '<',
-                        "gt" => '>',
-                        "amp" => '&',
-                        "apos" => '\'',
-                        "quot" => '"',
-                        _ => return Err(Error::Unsupported("custom XML entity")),
-                    },
-                };
-                self.append(character.encode_utf8(&mut [0; 4]))?;
+                match value.resolve_char_ref()? {
+                    Some(character) => self.append(character.encode_utf8(&mut [0; 4]))?,
+                    None => {
+                        let name = check_text(value.as_ref())?;
+                        let replacement = self
+                            .entities
+                            .resolve(name)
+                            .ok_or(Error::Syntax("undeclared XML entity"))?
+                            .to_owned();
+                        self.append(&replacement)?;
+                    }
+                }
             }
             Event::Comment(value) => {
                 check_text(value.as_ref())?;
@@ -113,7 +120,11 @@ impl Document {
                 }
                 self.declaration_seen = true;
             }
-            Event::DocType(_) => return Err(Error::Unsupported("DTD")),
+            Event::DocType(value) if !self.root_found && !self.doctype_seen => {
+                self.entities = LocalEntities::parse(&value.xml10_content())?;
+                self.doctype_seen = true;
+            }
+            Event::DocType(_) => return Err(Error::Syntax("misplaced or repeated DOCTYPE")),
             Event::Decl(_) | Event::Empty(_) => return Err(Error::Syntax("unexpected XML event")),
             Event::Eof if self.root_found && self.frames.is_empty() => {
                 return Ok(Progress::Complete);
@@ -135,6 +146,7 @@ impl Document {
             config.max_literal_bytes,
             remaining_depth,
             config.max_depth,
+            &self.entities,
         )? {
             return Ok(());
         }

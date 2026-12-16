@@ -35,7 +35,12 @@ impl Document {
         let name = self.scopes.element(element.name())?.qualified()?;
         let element = Element {
             name: name.into_iri(),
-            attributes: Attributes::parse(&self.scopes, element, self.config.syntax)?,
+            attributes: Attributes::parse(
+                &self.scopes,
+                element,
+                self.config.syntax,
+                &self.entities,
+            )?,
         };
         if self.frames.is_empty() && self.root_found {
             return Err(Error::Syntax("expected exactly one document element"));

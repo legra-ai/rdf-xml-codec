@@ -19,6 +19,7 @@ mod emission;
 mod error;
 mod event_input;
 mod frame;
+mod local_entities;
 mod reader;
 mod scopes;
 mod terms;

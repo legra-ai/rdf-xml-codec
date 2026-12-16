@@ -23,6 +23,15 @@ uses it as the subject of the contained properties. With
 `rdf:parseType="Collection"`, the reader emits lists in node order and
 retains one tail cell per open list.
 
+A `<!DOCTYPE>` before the document element may declare text-only internal
+general entities (`<!ENTITY owl "http://www.w3.org/2002/07/owl#">`), as OWL
+RDF/XML documents commonly do. Their references expand in namespace
+declarations, attribute values and property text. The expanded attribute
+bytes of one start tag count against the XML event budget before expansion.
+External subsets, parameter entities, nested references, markup in
+replacement text and redeclarations are refused, as are declared entity
+references inside XML literals.
+
 The reader serializes `rdf:parseType="Literal"` and unrecognized parseType values as bounded `rdf:XMLLiteral` lexical forms with in-scope namespace bindings. This follows
 the namespace-preserving serialization in the [RDF 1.1 syntax guidance](https://www.w3.org/TR/rdf11-xml/#parseTypeLiteralPropertyElt).
 Select `Config::with_xml_literals(XmlLiteralMode::ExclusiveCanonical)` to
