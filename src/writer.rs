@@ -224,9 +224,10 @@ impl Fragment {
     }
 
     fn escape(&mut self, text: &str, attribute: bool) -> Result<(), WriteError> {
-        for c in text.chars() {
-            let mut buffer = [0; 4];
-            self.put(match c {
+        // Copy each run of characters that need no escaping in one step.
+        let mut run = 0;
+        for (index, c) in text.char_indices() {
+            let replacement = match c {
                 '<' => "&lt;",
                 '>' => "&gt;",
                 '&' => "&amp;",
@@ -238,11 +239,14 @@ impl Fragment {
                 | '\t'
                 | '\u{20}'..='\u{d7ff}'
                 | '\u{e000}'..='\u{fffd}'
-                | '\u{10000}'..='\u{10ffff}' => c.encode_utf8(&mut buffer),
+                | '\u{10000}'..='\u{10ffff}' => continue,
                 _ => return Err(WriteError::Unsupported("invalid XML 1.0 character")),
-            })?;
+            };
+            self.put(&text[run..index])?;
+            self.put(replacement)?;
+            run = index + c.len_utf8();
         }
-        Ok(())
+        self.put(&text[run..])
     }
 }
 
