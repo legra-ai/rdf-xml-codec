@@ -1,11 +1,12 @@
 //! Bounded, asynchronous RDF/XML input.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::{Iri, IriRef};
-use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::{NamespaceResolver, QName, ResolveResult};
+use quick_xml::events::{BytesStart, Event, attributes::Attribute};
+use quick_xml::name::{NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 use quick_xml::{NsReader, XmlVersion};
 use rdf_structural_model::{
     BaseDirection, BlankNodeId, LanguageTag, Literal, Subject, Term, Triple,
@@ -268,6 +269,7 @@ where
                 let resolver = reader.resolver();
                 let (namespace, local) = resolver.resolve_element(element.name());
                 let (namespace, local) = expanded(namespace, local.as_ref())?;
+                let namespace = namespace.as_ref();
                 let attrs = attributes(resolver, &element)?;
                 if frames.is_empty() && root_found {
                     return Err(Error::Syntax("expected exactly one document element"));
@@ -802,11 +804,8 @@ fn attributes<E>(
     let mut result = Attributes::default();
     for attr in element.attributes() {
         let attr = attr.map_err(|_| Error::Syntax("invalid attribute"))?;
-        if attr.key.as_namespace_binding().is_some() {
-            check_text(&attr.value)?;
-            if attr.value.contains('&') {
-                return Err(Error::Unsupported("escaped namespace name"));
-            }
+        if let Some(prefix) = attr.key.as_namespace_binding() {
+            validate_namespace(prefix, &attr.value)?;
             continue;
         }
         let name = QName(attr.key.as_ref());
@@ -827,7 +826,7 @@ fn attributes<E>(
                     continue;
                 }
                 let (namespace, local) = expanded(namespace, local)?;
-                match (namespace, local) {
+                match (namespace.as_ref(), local) {
                     (RDF, "about") => &mut result.about,
                     (RDF, "nodeID") => &mut result.node_id,
                     (RDF, "ID") => &mut result.id,
@@ -869,16 +868,41 @@ fn attributes<E>(
 fn expanded<'a, E>(
     namespace: ResolveResult<'a>,
     local: &'a str,
-) -> Result<(&'a str, &'a str), Error<E>> {
+) -> Result<(Cow<'a, str>, &'a str), Error<E>> {
     let ResolveResult::Bound(namespace) = namespace else {
         return Err(Error::Syntax("expected a namespace-qualified name"));
     };
-    let namespace = check_text(namespace.0)?;
+    let namespace = normalize_namespace(namespace.0)?;
     let local = check_text(local)?;
     if !ncname(local) {
         return Err(Error::Syntax("invalid XML local name"));
     }
     Ok((namespace, local))
+}
+
+fn normalize_namespace<E>(raw: &str) -> Result<Cow<'_, str>, Error<E>> {
+    let namespace = Attribute {
+        key: QName("xmlns"),
+        value: Cow::Borrowed(raw),
+    }
+    .normalized_value(XmlVersion::Explicit1_0)?;
+    check_text(&namespace)?;
+    IriRef::parse(&namespace).map_err(|_| Error::Syntax("invalid namespace IRI reference"))?;
+    Ok(namespace)
+}
+
+fn validate_namespace<E>(prefix: PrefixDeclaration<'_>, raw: &str) -> Result<(), Error<E>> {
+    let namespace = normalize_namespace(raw)?;
+    let is_xml = prefix == PrefixDeclaration::Named("xml");
+    if is_xml != (namespace == XML)
+        || prefix == PrefixDeclaration::Named("xmlns")
+        || namespace == "http://www.w3.org/2000/xmlns/"
+    {
+        return Err(Error::Syntax(
+            "invalid namespace binding of a reserved XML name",
+        ));
+    }
+    Ok(())
 }
 
 // XML 1.0 Fifth Edition NameStartChar and NameChar, excluding colon.

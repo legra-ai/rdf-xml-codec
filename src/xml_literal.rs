@@ -6,7 +6,7 @@ use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{NamespaceResolver, PrefixDeclaration, QName, ResolveResult};
 
-use crate::{Error, check_text, ncname};
+use crate::{Error, check_text, ncname, normalize_namespace, validate_namespace};
 
 #[derive(Default)]
 pub(crate) struct Fragment {
@@ -42,10 +42,8 @@ impl Fragment {
                     check_name(attr.key)?;
                     let value = attr.normalized_value(XmlVersion::Explicit1_0)?;
                     check_text(&value)?;
-                    if attr.key.as_namespace_binding().is_some() {
-                        if attr.value.contains('&') {
-                            return Err(Error::Unsupported("escaped namespace name"));
-                        }
+                    if let Some(prefix) = attr.key.as_namespace_binding() {
+                        validate_namespace(prefix, &attr.value)?;
                         continue;
                     }
                     let (namespace, local) = resolver.resolve_attribute(attr.key);
@@ -54,7 +52,7 @@ impl Fragment {
                             return Err(Error::Syntax("undeclared XML literal attribute prefix"));
                         }
                         ResolveResult::Unbound => None,
-                        ResolveResult::Bound(namespace) => Some(namespace.0),
+                        ResolveResult::Bound(namespace) => Some(normalize_namespace(namespace.0)?),
                     };
                     if !names.insert((namespace, local.as_ref().to_owned())) {
                         return Err(Error::Syntax("duplicate expanded XML literal attribute"));
@@ -73,16 +71,14 @@ impl Fragment {
                         {
                             continue;
                         }
-                        if namespace.0.contains(['&', '"']) {
-                            return Err(Error::Unsupported("escaped namespace name"));
-                        }
                         self.push(" xmlns", limit)?;
                         if let PrefixDeclaration::Named(prefix) = prefix {
                             self.push(":", limit)?;
                             self.push(prefix, limit)?;
                         }
                         self.push("=\"", limit)?;
-                        self.push(namespace.0, limit)?;
+                        let normalized = normalize_namespace(namespace.0)?;
+                        self.push(&quick_xml::escape::escape(normalized), limit)?;
                         self.push("\"", limit)?;
                     }
                 }

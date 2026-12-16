@@ -269,9 +269,6 @@ fn predicate_name(iri: &str) -> Result<(&str, &str), WriteError> {
             (!ncname_char(character)).then_some(index + character.len_utf8())
         })
         .unwrap_or(0);
-    if iri[..suffix_start].contains('&') {
-        return Err(WriteError::Unsupported("escaped namespace name"));
-    }
     for (index, character) in iri[suffix_start..].char_indices() {
         if !ncname_start(character) {
             continue;
