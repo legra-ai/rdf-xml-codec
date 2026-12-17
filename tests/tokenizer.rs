@@ -175,3 +175,21 @@ async fn splits_attributes_with_spacing_and_refuses_malformed_ones() {
         );
     }
 }
+
+#[tokio::test]
+async fn refuses_invalid_characters_in_attribute_values() {
+    for value in ["a&#1;b", "a\u{1}b", "a\u{FFFF}b", "a&#xFFFE;b"] {
+        let document = format!(
+            "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+             xmlns:e=\"urn:e#\"><rdf:Description rdf:about=\"urn:s\" e:p=\"{value}\"/></rdf:RDF>"
+        );
+        let result = read_all(document.as_bytes(), &config(document.len())).await;
+        assert!(result.is_err(), "{value:?}: {result:?}");
+    }
+    let document = "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+                    xmlns:e=\"urn:e#\"><rdf:Description rdf:about=\"urn:s\" e:p=\"a&amp;\tb\"/></rdf:RDF>";
+    let triples = read_all(document.as_bytes(), &config(document.len()))
+        .await
+        .unwrap();
+    assert!(format!("{triples:?}").contains("a& b"), "{triples:?}");
+}
