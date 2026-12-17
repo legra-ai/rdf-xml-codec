@@ -36,7 +36,11 @@ impl Document {
                         Some(Frame::Node(node)) => node.subject.clone(),
                         _ => unreachable!("a property element is enclosed by a node element"),
                     };
-                    *slot = Some(Triple::new(subject, predicate, entry.take_object(&self.rdf)?));
+                    *slot = Some(Triple::new(
+                        subject,
+                        predicate,
+                        entry.take_object(&self.rdf)?,
+                    ));
                     return Ok(());
                 }
                 let object = entry.take_object(&self.rdf)?;
