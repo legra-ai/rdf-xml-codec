@@ -19,6 +19,14 @@ pub enum Error {
     XmlCanonical(#[from] rdf_reasoning::RdfXmlCanonicalError),
     #[error("RDF/XML input exceeds the {limit}-element nesting budget")]
     DepthLimit { limit: usize },
+    #[error("external XML entity {name} is never fetched")]
+    ExternalEntity { name: String },
+    #[error("external XML DTD subset is never fetched")]
+    ExternalSubset,
+    #[error("XML entity references nest deeper than {limit}")]
+    EntityDepthLimit { limit: usize },
+    #[error("expanded XML entity text exceeds the {limit}-byte budget")]
+    EntityExpansionLimit { limit: usize },
     #[error("unsupported RDF/XML construct: {0}")]
     Unsupported(&'static str),
     #[error("invalid RDF/XML qualified name: {0}")]

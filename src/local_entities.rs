@@ -1,8 +1,9 @@
-//! Text-only internal general entities declared in the DOCTYPE internal subset.
+//! Internal general entities declared in the DOCTYPE internal subset.
 
-use std::collections::BTreeMap;
+mod expansion;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use iri_namespace::LocalGrammar;
 use quick_xml::XmlVersion;
@@ -14,12 +15,17 @@ use quick_xml::name::QName;
 use crate::Error;
 use crate::terms::check_text;
 use crate::xml_name::QualifiedName;
+use expansion::Expansion;
 
-/// The supported internal subset: text-only general entities. External
-/// subsets, parameter entities, nested references and markup are refused.
+/// The supported internal subset: internal general entities whose
+/// replacement text is character data, possibly built from character
+/// references and references to other internal entities. Nothing external
+/// is ever fetched: external subsets and external entities are refused, as
+/// are parameter entities and markup in replacement text. Expansion depth
+/// and the total replacement text are bounded by fixed limits.
 #[derive(Default)]
 pub(crate) struct LocalEntities {
-    // bounded: declared in one DOCTYPE event, capped by the per-event input budget.
+    // bounded: total replacement text capped by `expansion::MAX_EXPANDED_BYTES`.
     values: BTreeMap<String, String>,
 }
 
@@ -33,25 +39,32 @@ impl LocalEntities {
         let (root, rest) = input.split_at(name_end);
         QualifiedName::parse(QName(root))
             .map_err(|_| Error::Syntax("invalid DOCTYPE root name"))?;
-        let mut entities = Self::default();
+        // bounded: declared in one DOCTYPE event, capped by the per-event input budget.
+        let mut declared = BTreeMap::new();
         let rest = rest.trim_matches(xml_space);
         if rest.is_empty() {
-            return Ok(entities);
+            return Ok(Self::default());
         }
         let mut subset = rest
             .strip_prefix('[')
-            .ok_or(Error::Unsupported("external XML subset"))?
+            .ok_or(Error::ExternalSubset)?
             .strip_suffix(']')
             .ok_or(Error::Syntax("unterminated XML internal subset"))?
             .trim_start_matches(xml_space);
         while !subset.is_empty() {
-            subset = entities.declare(subset)?;
+            subset = Self::declare(&mut declared, subset)?;
         }
-        Ok(entities)
+        Ok(Self {
+            values: Expansion::new(&declared).expand_all()?,
+        })
     }
 
-    /// Record the declaration at the start of `subset`; return the remainder.
-    fn declare<'a>(&mut self, subset: &'a str) -> Result<&'a str, Error> {
+    /// Record the literal entity value declared at the start of `subset`;
+    /// return the remainder.
+    fn declare<'a>(
+        declared: &mut BTreeMap<&'a str, String>,
+        subset: &'a str,
+    ) -> Result<&'a str, Error> {
         let declaration = subset
             .strip_prefix("<!ENTITY")
             .ok_or(Error::Unsupported("XML internal subset declaration"))?;
@@ -59,12 +72,17 @@ impl LocalEntities {
         let quote = match rest.as_bytes().first() {
             Some(b'\'') => '\'',
             Some(b'"') => '"',
-            _ => return Err(Error::Unsupported("external or unquoted XML entity")),
+            _ if rest.starts_with("SYSTEM") || rest.starts_with("PUBLIC") => {
+                return Err(Error::ExternalEntity {
+                    name: name.to_owned(),
+                });
+            }
+            _ => return Err(Error::Syntax("unquoted XML entity value")),
         };
         let (value, tail) = rest[1..]
             .split_once(quote)
             .ok_or(Error::Syntax("unterminated XML entity value"))?;
-        if value.contains(['<', '&', '%']) || value.contains("]]>") {
+        if value.contains(['<', '%']) || value.contains("]]>") {
             return Err(Error::Unsupported(
                 "XML entity replacement is not plain text",
             ));
@@ -73,7 +91,7 @@ impl LocalEntities {
             return Err(Error::Unsupported("predefined XML entity redeclaration"));
         }
         let value = value.replace("\r\n", "\n").replace('\r', "\n");
-        if self.values.insert(name.to_owned(), value).is_some() {
+        if declared.insert(name, value).is_some() {
             return Err(Error::Unsupported("duplicate XML entity declaration"));
         }
         Ok(tail
