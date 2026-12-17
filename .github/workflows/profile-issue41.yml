@@ -40,5 +40,7 @@ jobs:
             echo "=== subject $subject self"
             perf report -i "s$subject.data" --no-children --stdio --sort symbol -g none 2>/dev/null | grep -v '^#' | grep '%' | head -60 | cut -c1-170
           done
+          echo '=== subject 0 libc callers'
+          perf report -i s0.data --no-children --stdio --dsos libc.so.6 --sort dso -g caller,0.5,callee --percent-limit 1 2>/dev/null | grep -v '^#' | grep -v '^$' | head -120 | cut -c1-200
           echo '=== subject 0 children'
           perf report -i s0.data --children --stdio --sort symbol -g none 2>/dev/null | grep -v '^#' | grep '%' | grep -E 'rdf_xml|quick_xml|iri_|memchr|alloc|malloc|free|mem' | head -60 | cut -c1-170
