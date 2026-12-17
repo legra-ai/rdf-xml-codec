@@ -3,9 +3,11 @@
 use std::collections::BTreeMap;
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
+use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
 
+use crate::Error;
 use crate::context::Context;
+use crate::vocabulary::Vocabulary;
 use crate::xml_literal;
 
 pub(crate) enum Frame {
@@ -140,6 +142,27 @@ impl Property {
         }
         self.nested_node = false;
         self.attributes = attributes;
+    }
+}
+
+impl Property {
+    /// Take the object of this closing property: its text as a literal, or
+    /// the resource or typed value it holds.
+    #[inline]
+    pub(crate) fn take_object(&mut self, rdf: &Vocabulary) -> Result<Term, Error> {
+        let text = std::mem::take(&mut self.text);
+        if matches!(self.value, PropertyValue::Text) {
+            return Ok(Term::Literal(self.context.string(text, rdf)?));
+        }
+        match std::mem::replace(&mut self.value, PropertyValue::Text) {
+            PropertyValue::Object(object) if text.is_empty() => Ok(object),
+            PropertyValue::Object(_) => Err(Error::Syntax("text in resource property")),
+            PropertyValue::Typed(datatype) => Ok(Term::Literal(
+                Literal::typed(text, datatype)
+                    .map_err(|_| Error::Syntax("invalid typed literal"))?,
+            )),
+            PropertyValue::Text => unreachable!("a text value is checked first"),
+        }
     }
 }
 
