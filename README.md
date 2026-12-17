@@ -23,14 +23,21 @@ uses it as the subject of the contained properties. With
 `rdf:parseType="Collection"`, the reader emits lists in node order and
 retains one tail cell per open list.
 
-A `<!DOCTYPE>` before the document element may declare text-only internal
-general entities (`<!ENTITY owl "http://www.w3.org/2002/07/owl#">`), as OWL
+A `<!DOCTYPE>` before the document element may declare internal general
+entities (`<!ENTITY owl "http://www.w3.org/2002/07/owl#">`), as OWL
 RDF/XML documents commonly do. Their references expand in namespace
-declarations, attribute values and property text. The expanded attribute
-bytes of one start tag count against the XML event budget before expansion.
-External subsets, parameter entities, nested references, markup in
-replacement text and redeclarations are refused, as are declared entity
-references inside XML literals.
+declarations, attribute values and property text. Entity values may use
+character references and references to other internal entities. Nothing
+external is ever fetched: external subsets (`Error::ExternalSubset`) and
+`SYSTEM`/`PUBLIC` entities (`Error::ExternalEntity`) are refused. Expansion
+is bounded by fixed limits: reference chains deeper than 16
+(`Error::EntityDepthLimit`) and more than 1 MiB of expanded replacement
+text per document (`Error::EntityExpansionLimit`) are refused, which stops
+exponential expansion attacks. The expanded attribute bytes of one start
+tag also count against the XML event budget before expansion. Parameter
+entities, recursive references, markup in replacement text and
+redeclarations are refused, as are declared entity references inside XML
+literals.
 
 The reader serializes `rdf:parseType="Literal"` and unrecognized parseType values as bounded `rdf:XMLLiteral` lexical forms with in-scope namespace bindings. This follows
 the namespace-preserving serialization in the [RDF 1.1 syntax guidance](https://www.w3.org/TR/rdf11-xml/#parseTypeLiteralPropertyElt).

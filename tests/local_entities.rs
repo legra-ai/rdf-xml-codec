@@ -67,11 +67,12 @@ async fn refuses_undeclared_and_non_text_entities() {
             .is_err()
     );
     for subset in [
-        r#"<!DOCTYPE rdf:RDF SYSTEM "urn:dtd">"#,
         r#"<!DOCTYPE rdf:RDF [<!ENTITY % p 'x'>]>"#,
         r#"<!DOCTYPE rdf:RDF [<!ENTITY m '<a/>'>]>"#,
+        r#"<!DOCTYPE rdf:RDF [<!ENTITY m '&#60;a/>'>]>"#,
         r#"<!DOCTYPE rdf:RDF [<!ENTITY n '&m;'>]>"#,
-        r#"<!DOCTYPE rdf:RDF [<!ENTITY e SYSTEM "urn:x">]>"#,
+        r#"<!DOCTYPE rdf:RDF [<!ENTITY n '&n;'>]>"#,
+        r#"<!DOCTYPE rdf:RDF [<!ENTITY a '&b;'><!ENTITY b '&a;'>]>"#,
         r#"<!DOCTYPE rdf:RDF [<!ENTITY a 'x'><!ENTITY a 'y'>]>"#,
     ] {
         let xml =
@@ -109,4 +110,136 @@ async fn refuses_a_second_or_late_doctype() {
     let late = br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>
 <!DOCTYPE rdf:RDF [<!ENTITY ex 'urn:ex:'>]>"#;
     assert!(read_all(late.as_slice(), &config(4096)).await.is_err());
+}
+
+async fn read_with_doctype(doctype: &str) -> Result<Vec<rdf_structural_model::Triple>, Error> {
+    let xml =
+        format!("{doctype}<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/>");
+    read_all(xml.as_bytes(), &config(1 << 20)).await
+}
+
+#[tokio::test]
+async fn reads_a_fibo_style_header() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE rdf:RDF [
+	<!ENTITY cmns-av "https://www.omg.org/spec/Commons/AnnotationVocabulary/">
+	<!ENTITY fibo-fnd-utl-av "https://spec.edmcouncil.org/fibo/ontology/FND/Utilities/AnnotationVocabulary/">
+	<!ENTITY owl "http://www.w3.org/2002/07/owl#">
+	<!ENTITY rdf "http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+	<!ENTITY rdfs "http://www.w3.org/2000/01/rdf-schema#">
+	<!ENTITY xsd "http://www.w3.org/2001/XMLSchema#">
+]>
+<rdf:RDF xml:base="https://spec.edmcouncil.org/fibo/ontology/FND/Utilities/AnnotationVocabulary/"
+	xmlns:cmns-av="https://www.omg.org/spec/Commons/AnnotationVocabulary/"
+	xmlns:owl="http://www.w3.org/2002/07/owl#"
+	xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+	xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+	<owl:Ontology rdf:about="https://spec.edmcouncil.org/fibo/ontology/FND/Utilities/AnnotationVocabulary/">
+		<owl:imports rdf:resource="&cmns-av;"/>
+	</owl:Ontology>
+	<owl:AnnotationProperty rdf:about="&fibo-fnd-utl-av;adaptedFrom">
+		<rdfs:subPropertyOf rdf:resource="&cmns-av;adaptedFrom"/>
+		<rdfs:range rdf:datatype="&xsd;string">ignored</rdfs:range>
+	</owl:AnnotationProperty>
+</rdf:RDF>"#;
+    let triples = read_all(xml.as_slice(), &config(1 << 20)).await.unwrap();
+    assert_eq!(triples.len(), 5);
+    assert_eq!(
+        triples[1].object(),
+        &Term::Iri(iri(
+            "https://www.omg.org/spec/Commons/AnnotationVocabulary/"
+        ))
+    );
+    assert_eq!(
+        triples[2].subject(),
+        &Subject::Iri(iri(
+            "https://spec.edmcouncil.org/fibo/ontology/FND/Utilities/AnnotationVocabulary/adaptedFrom"
+        ))
+    );
+    assert_eq!(
+        triples[3].object(),
+        &Term::Iri(iri(
+            "https://www.omg.org/spec/Commons/AnnotationVocabulary/adaptedFrom"
+        ))
+    );
+}
+
+#[tokio::test]
+async fn expands_nested_entities_and_character_references() {
+    let xml = br#"<!DOCTYPE rdf:RDF [
+  <!ENTITY full '&base;ontology/&mod;'>
+  <!ENTITY base 'https://spec.example.org/'>
+  <!ENTITY mod 'FND&#x2F;'>
+  <!ENTITY note 'A &amp; &full;'>
+]>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="urn:ex:">
+  <rdf:Description rdf:about="&full;Thing"><ex:note>&note;</ex:note></rdf:Description>
+</rdf:RDF>"#;
+    let triples = read_all(xml.as_slice(), &config(4096)).await.unwrap();
+    assert_eq!(
+        triples[0].subject(),
+        &Subject::Iri(iri("https://spec.example.org/ontology/FND/Thing"))
+    );
+    let Term::Literal(literal) = triples[0].object() else {
+        panic!("expected literal")
+    };
+    assert_eq!(
+        literal.lexical(),
+        "A & https://spec.example.org/ontology/FND/"
+    );
+}
+
+#[tokio::test]
+async fn never_fetches_external_entities_or_subsets() {
+    for (doctype, entity) in [
+        (
+            r#"<!DOCTYPE rdf:RDF [<!ENTITY e SYSTEM "file:///etc/passwd">]>"#,
+            "e",
+        ),
+        (
+            r#"<!DOCTYPE rdf:RDF [<!ENTITY p PUBLIC "-//X//EN" "urn:x">]>"#,
+            "p",
+        ),
+    ] {
+        match read_with_doctype(doctype).await {
+            Err(Error::ExternalEntity { name }) => assert_eq!(name, entity),
+            other => panic!("{doctype}: {other:?}"),
+        }
+    }
+    for doctype in [
+        r#"<!DOCTYPE rdf:RDF SYSTEM "urn:dtd">"#,
+        r#"<!DOCTYPE rdf:RDF PUBLIC "-//X//EN" "urn:dtd" [<!ENTITY a 'x'>]>"#,
+    ] {
+        assert!(
+            matches!(read_with_doctype(doctype).await, Err(Error::ExternalSubset)),
+            "{doctype}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn refuses_an_exponential_expansion_bomb() {
+    let mut doctype = String::from("<!DOCTYPE rdf:RDF [<!ENTITY l0 'lollollollol'>");
+    for level in 1..10 {
+        let previous = format!("&l{};", level - 1).repeat(10);
+        doctype.push_str(&format!("<!ENTITY l{level} '{previous}'>"));
+    }
+    doctype.push_str("]>");
+    assert!(matches!(
+        read_with_doctype(&doctype).await,
+        Err(Error::EntityExpansionLimit { limit: 1_048_576 })
+    ));
+}
+
+#[tokio::test]
+async fn refuses_reference_chains_beyond_the_depth_limit() {
+    let mut doctype = String::from("<!DOCTYPE rdf:RDF [<!ENTITY e0 'x'>");
+    for level in 1..=20 {
+        doctype.push_str(&format!("<!ENTITY e{level} '&e{};'>", level - 1));
+    }
+    doctype.push_str("]>");
+    assert!(matches!(
+        read_with_doctype(&doctype).await,
+        Err(Error::EntityDepthLimit { limit: 16 })
+    ));
 }
