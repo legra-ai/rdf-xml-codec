@@ -83,6 +83,7 @@ impl Scanner {
 
     /// Scans the event at the start of `window`; `last` tells whether any
     /// byte may follow the window.
+    #[inline]
     pub(super) fn scan(&mut self, window: &[u8], last: bool) -> Result<Scan, quick_xml::Error> {
         if let Pending::None = self.pending {
             match Self::classify(window, last)? {
