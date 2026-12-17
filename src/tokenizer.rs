@@ -26,24 +26,6 @@ use crate::terms::xml_whitespace;
 
 const BYTE_ORDER_MARK: &str = "\u{FEFF}";
 
-/// Whether whitespace-only text events reach the caller.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum Whitespace {
-    Reported,
-    /// The caller would ignore them; they are consumed while scanning.
-    Skipped,
-}
-
-impl Whitespace {
-    pub(crate) const fn skipped_when(ignored: bool) -> Self {
-        if ignored {
-            Self::Skipped
-        } else {
-            Self::Reported
-        }
-    }
-}
-
 /// What the next call must do before scanning.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Step {
@@ -104,11 +86,12 @@ impl<R> Tokenizer<R> {
 impl<R> Tokenizer<R> {
     /// The next XML event, borrowed from the input window until the next
     /// call, or `None` when the window ends before it: [`Self::fill`] then
-    /// reads more input. Skipped whitespace-only text still counts as its
-    /// own event against the event budget.
+    /// reads more input. Whitespace-only text is consumed instead of
+    /// reported while `ignored` says the caller would ignore it; it still
+    /// counts as its own event against the event budget.
     pub(crate) fn next_event(
         &mut self,
-        whitespace: Whitespace,
+        ignored: impl Fn() -> bool,
     ) -> Result<Option<Event<'_>>, Error> {
         self.input.consume(std::mem::take(&mut self.lent));
         match self.step {
@@ -141,9 +124,9 @@ impl<R> Tokenizer<R> {
             if len > self.max_event_bytes {
                 return Err(self.event_limit());
             }
-            if whitespace == Whitespace::Skipped
-                && matches!(token, Token::Text)
+            if matches!(token, Token::Text)
                 && xml_whitespace(&self.input.window()[..len])
+                && ignored()
             {
                 self.input.consume(len);
                 continue;
