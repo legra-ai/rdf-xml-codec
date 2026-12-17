@@ -28,7 +28,7 @@ jobs:
         env:
           CARGO_PROFILE_BENCH_DEBUG: line-tables-only
         run: |
-          bin=$(cargo bench --locked --bench comparison --no-run 2>&1 | grep -o '(/[^)]*comparison-[0-9a-f]*)' | tr -d '()')
+          bin=$(cargo bench --locked --bench comparison --no-run 2>&1 | grep -oE '\([^ )]*comparison-[0-9a-f]+\)' | tr -d '()')
           [[ -n "$bin" ]] || { echo 'no benchmark binary' >&2; exit 1; }
           "$bin" --bench || exit 1
           for subject in 0 3; do
