@@ -51,7 +51,9 @@ jobs:
           perf annotate -i dw.data --stdio -s "$top" 2>/dev/null | grep -E '^ +[0-9]+\.[0-9]+ +:' | sort -rn | head -8 | cut -c1-150
           while IFS= read -r name; do
             echo "=== annotate $name"
-            perf annotate -i s0.data --stdio -s "$name" > ann.txt 2>&1
+            perf annotate -i s0.data --stdio -l -s "$name" > ann.txt 2>&1
+            head -5 ann.txt | cut -c1-150
+            grep -E '^ +[0-9]+\.[0-9]+ +[a-z_/]' ann.txt | sort -rn | head -15 | cut -c1-150
             grep -E '^ +[0-9]+\.[0-9]+ +:' ann.txt | sort -rn | head -12 | cut -c1-150
             for address in $(grep -E '^ +[0-9]+\.[0-9]+ +:' ann.txt | sort -rn | head -3 | awk '{print $3}'); do
               echo "--- around $address"
