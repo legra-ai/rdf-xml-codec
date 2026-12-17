@@ -13,7 +13,7 @@ use quick_xml::events::attributes::Attribute;
 use quick_xml::name::QName;
 
 use crate::Error;
-use crate::terms::check_text;
+use crate::terms::{check_text, has_control_or};
 use crate::xml_name::QualifiedName;
 use expansion::Expansion;
 
@@ -118,11 +118,7 @@ impl LocalEntities {
     /// normalization leaves it unchanged.
     pub(crate) fn normalize_value<'e>(&self, attr: Attribute<'e>) -> Result<Cow<'e, str>, Error> {
         // Only references and whitespace other than spaces normalize.
-        if !attr
-            .value
-            .bytes()
-            .any(|byte| matches!(byte, b'&' | b'\t' | b'\n' | b'\r'))
-        {
+        if !has_control_or(attr.value.as_bytes(), b'&') {
             return Ok(attr.value);
         }
         let normalized = self.normalize(&attr)?;

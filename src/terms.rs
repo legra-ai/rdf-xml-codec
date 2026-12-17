@@ -78,27 +78,29 @@ pub(crate) fn check_text(text: &str) -> Result<&str, Error> {
     // Valid UTF-8 excludes surrogates, so the only characters XML 1.0
     // forbids are ASCII controls other than tab, newline and carriage
     // return, and the noncharacters U+FFFE and U+FFFF (EF BF BE, EF BF BF).
-    // Eight bytes at a time are screened for any byte below 0x20 or equal
-    // to 0xEF; only a screened word is checked byte by byte.
+    let bytes = text.as_bytes();
+    if has_control_or(bytes, 0xEF) {
+        check_characters(bytes, 0, bytes.len())?;
+    }
+    Ok(text)
+}
+
+/// Whether `bytes` holds a byte below 0x20 or equal to `byte`, screened
+/// eight bytes at a time. Tab, newline and carriage return count as
+/// controls.
+pub(crate) fn has_control_or(bytes: &[u8], byte: u8) -> bool {
     const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
     const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
     const SPACES: u64 = u64::from_ne_bytes([0x20; 8]);
-    const LEADS: u64 = u64::from_ne_bytes([0xEF; 8]);
-    let bytes = text.as_bytes();
-    let (words, _) = bytes.as_chunks::<8>();
-    let mut at = 0;
+    let wanted = u64::from_ne_bytes([byte; 8]);
+    let (words, rest) = bytes.as_chunks::<8>();
+    let mut hits = 0;
     for word in words {
         let value = u64::from_ne_bytes(*word);
-        let below_space = value.wrapping_sub(SPACES) & !value & HIGHS;
-        let lead = value ^ LEADS;
-        let leads = lead.wrapping_sub(ONES) & !lead & HIGHS;
-        if below_space | leads != 0 {
-            check_characters(bytes, at, at + 8)?;
-        }
-        at += 8;
+        let equal = value ^ wanted;
+        hits |= (value.wrapping_sub(SPACES) & !value) | (equal.wrapping_sub(ONES) & !equal);
     }
-    check_characters(bytes, at, bytes.len())?;
-    Ok(text)
+    hits & HIGHS != 0 || rest.iter().any(|&b| b < 0x20 || b == byte)
 }
 
 /// Checks the characters starting in `bytes[from..to]`.

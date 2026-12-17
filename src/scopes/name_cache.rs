@@ -37,12 +37,19 @@ struct WrittenName {
 }
 
 impl WrittenName {
-    /// FNV-1a over the name's bytes: names are short, and the hash only
-    /// filters candidates before their bytes are compared.
+    /// The length mixed with the first and last eight bytes: the hash only
+    /// filters candidates before their bytes are compared, and prefixed
+    /// names differ in their prefix or local-name ends.
     fn hash(text: &str) -> u64 {
-        text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        })
+        let bytes = text.as_bytes();
+        let word = |part: &[u8]| {
+            let mut word = [0; 8];
+            word[..part.len()].copy_from_slice(part);
+            u64::from_le_bytes(word)
+        };
+        let head = word(&bytes[..bytes.len().min(8)]);
+        let tail = word(&bytes[bytes.len().saturating_sub(8)..]);
+        (head ^ tail.rotate_left(29) ^ bytes.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
     }
 
     fn is(&self, hash: u64, text: &str) -> bool {
