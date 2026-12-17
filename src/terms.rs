@@ -57,12 +57,17 @@ pub(crate) fn xml_whitespace(text: &str) -> bool {
 
 pub(crate) fn check_text(text: &str) -> Result<&str, Error> {
     // ASCII control characters other than tab, newline and carriage return
-    // are the only invalid ASCII characters; check those bytes directly.
-    if text
-        .bytes()
-        .all(|b| matches!(b, b'\t' | b'\n' | b'\r' | 0x20..=0x7f))
-    {
-        return Ok(text);
+    // are the only invalid ASCII characters. The branch-free scan lets the
+    // compiler check whole vectors of bytes at once.
+    if text.is_ascii() {
+        let control = text.bytes().fold(false, |found, b| {
+            found | ((b < 0x20) & (b != b'\t') & (b != b'\n') & (b != b'\r'))
+        });
+        return if control {
+            Err(Error::Syntax("invalid XML 1.0 character"))
+        } else {
+            Ok(text)
+        };
     }
     if text.chars().any(|c| !matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
         return Err(Error::Syntax("invalid XML 1.0 character"));

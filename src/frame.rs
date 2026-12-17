@@ -6,32 +6,68 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
 
 use crate::context::Context;
-use crate::terms::iri;
-use crate::{Error, RDF_REST, xml_literal};
+use crate::xml_literal;
 
 pub(crate) enum Frame {
     Root(Context),
-    Node {
-        context: Context,
-        subject: Subject,
-        members: usize,
-    },
+    Node(Box<Node>),
     Property(Box<Property>),
     Collection(Box<Collection>),
     XmlLiteral(Box<XmlLiteral>),
     TripleTerm(Box<TripleTerm>),
 }
 
+/// An open node element: the subject its property elements describe.
+pub(crate) struct Node {
+    pub(crate) context: Context,
+    pub(crate) subject: Subject,
+    /// The `rdf:li` items numbered so far.
+    pub(crate) members: usize,
+}
+
+impl Node {
+    pub(crate) fn frame(context: Context, subject: Subject) -> Frame {
+        Frame::Node(Box::new(Self {
+            context,
+            subject,
+            members: 0,
+        }))
+    }
+}
+
 /// The optional reification and annotation identities of one statement.
+///
+/// Most statements have neither, so both are boxed together: an open
+/// property without them carries a single empty pointer.
 #[derive(Default)]
-pub(crate) struct StatementIdentity {
-    pub(crate) reification: Option<Iri<String>>,
-    pub(crate) annotation: Option<Subject>,
+pub(crate) struct StatementIdentity(Option<Box<Identities>>);
+
+struct Identities {
+    reification: Option<Iri<String>>,
+    annotation: Option<Subject>,
 }
 
 impl StatementIdentity {
+    pub(crate) fn new(reification: Option<Iri<String>>, annotation: Option<Subject>) -> Self {
+        if reification.is_none() && annotation.is_none() {
+            return Self(None);
+        }
+        Self(Some(Box::new(Identities {
+            reification,
+            annotation,
+        })))
+    }
+
     pub(crate) const fn is_some(&self) -> bool {
-        self.reification.is_some() || self.annotation.is_some()
+        self.0.is_some()
+    }
+
+    /// The reification IRI and annotation subject.
+    pub(crate) fn into_parts(self) -> (Option<Iri<String>>, Option<Subject>) {
+        match self.0 {
+            Some(identities) => (identities.reification, identities.annotation),
+            None => (None, None),
+        }
     }
 }
 
@@ -46,7 +82,7 @@ pub(crate) struct Property {
     pub(crate) text: String,
     pub(crate) nested_node: bool,
     // bounded: the attributes of one start tag, capped by the per-event input budget.
-    pub(crate) attributes: BTreeMap<String, String>,
+    pub(crate) attributes: BTreeMap<Iri<String>, String>,
 }
 
 pub(crate) struct TripleTerm {
@@ -72,11 +108,11 @@ pub(crate) struct Collection {
 }
 
 impl Collection {
-    pub(crate) fn link(&self, next: Term) -> Result<Triple, Error> {
+    pub(crate) fn link(&self, next: Term, rest: &Iri<String>) -> Triple {
         let (subject, predicate) = match &self.tail {
-            Some(tail) => (Subject::BlankNode(tail.clone()), iri(RDF_REST.to_owned())?),
+            Some(tail) => (Subject::BlankNode(tail.clone()), rest.clone()),
             None => (self.subject.clone(), self.predicate.clone()),
         };
-        Ok(Triple::new(subject, predicate, next))
+        Triple::new(subject, predicate, next)
     }
 }

@@ -6,12 +6,14 @@ mod start;
 use quick_xml::events::Event;
 use rdf_structural_model::{Literal, Term, Triple};
 
+use crate::datatype::LastDatatype;
 use crate::emission::Output;
 use crate::frame::Frame;
 use crate::local_entities::LocalEntities;
 use crate::scopes::NamespaceScopes;
-use crate::terms::{IdRegistry, check_text, iri, xml_whitespace};
-use crate::{Config, Error, RDF};
+use crate::terms::{IdRegistry, check_text, xml_whitespace};
+use crate::vocabulary::Vocabulary;
+use crate::{Config, Error};
 
 /// Whether the document element has been completed.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -31,7 +33,9 @@ pub(crate) struct Document {
     scopes: NamespaceScopes,
     doctype_seen: bool,
     entities: LocalEntities,
-    pub(crate) output: Output,
+    output: Output,
+    rdf: Vocabulary,
+    datatypes: LastDatatype,
 }
 
 impl Document {
@@ -49,7 +53,14 @@ impl Document {
             doctype_seen: false,
             entities: LocalEntities::default(),
             output: Output::default(),
+            rdf: Vocabulary::new(),
+            datatypes: LastDatatype::default(),
         }
+    }
+
+    /// The next completed triple, if one is scheduled.
+    pub(crate) fn next_triple(&mut self) -> Result<Option<Triple>, Error> {
+        self.output.next(&self.rdf)
     }
 
     /// Apply one XML event, scheduling the triples it completes.
@@ -76,15 +87,20 @@ impl Document {
             Event::Start(element) => self.start(&element)?,
             Event::End(_) => self.end()?,
             Event::Text(value) => {
-                check_text(value.as_ref())?;
-                self.append(&value.xml10_content())?;
+                let raw = value.as_ref();
+                if !self.collects_text() && xml_whitespace(raw) {
+                    // Whitespace between elements needs no EOL normalization.
+                    return Ok(Progress::Reading);
+                }
+                check_text(raw)?;
+                self.push_text(&value.xml10_content())?;
             }
             Event::CData(value) => {
                 check_text(value.as_ref())?;
                 if !matches!(self.frames.last(), Some(Frame::Property(_))) {
                     return Err(Error::Syntax("CDATA outside a property"));
                 }
-                self.append(&value.xml10_content())?;
+                self.push_text(&value.xml10_content())?;
             }
             Event::GeneralRef(value) => {
                 if !matches!(self.frames.last(), Some(Frame::Property(_))) {
@@ -160,7 +176,7 @@ impl Document {
         let lexical = literal
             .fragment
             .finish(config.xml_literals, config.max_literal_bytes)?;
-        let object = Literal::typed(lexical, iri(format!("{RDF}XMLLiteral"))?)
+        let object = Literal::typed(lexical, self.rdf.xml_literal())
             .map_err(|_| Error::Syntax("invalid XML literal datatype"))?;
         self.output.statement(
             Triple::new(literal.subject, literal.predicate, Term::Literal(object)),
@@ -169,8 +185,25 @@ impl Document {
         Ok(())
     }
 
+    /// Open a frame. The stack grows one frame at a time: its depth is
+    /// bounded and reached early, so doubling would only waste memory.
+    fn push_frame(&mut self, frame: Frame) {
+        self.frames.reserve_exact(1);
+        self.frames.push(frame);
+    }
+
+    /// Whether character data accumulates into a property literal.
+    fn collects_text(&self) -> bool {
+        matches!(self.frames.last(), Some(Frame::Property(p)) if !p.nested_node)
+    }
+
     fn append(&mut self, text: &str) -> Result<(), Error> {
         check_text(text)?;
+        self.push_text(text)
+    }
+
+    /// Add character data already checked for XML 1.0 characters.
+    fn push_text(&mut self, text: &str) -> Result<(), Error> {
         let limit = self.config.max_literal_bytes;
         match self.frames.last_mut() {
             Some(Frame::Property(p)) if p.nested_node => {

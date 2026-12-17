@@ -3,9 +3,8 @@
 use rdf_structural_model::{Literal, Subject, Term, Triple};
 
 use super::Document;
+use crate::Error;
 use crate::frame::Frame;
-use crate::terms::iri;
-use crate::{Error, RDF_NIL};
 
 impl Document {
     pub(super) fn end(&mut self) -> Result<(), Error> {
@@ -19,7 +18,7 @@ impl Document {
                 ));
             }
             Some(Frame::Collection(collection)) => {
-                let link = collection.link(Term::Iri(iri(RDF_NIL.to_owned())?))?;
+                let link = collection.link(Term::Iri(self.rdf.nil.clone()), &self.rdf.rest);
                 self.output.statement(link, collection.identity);
             }
             Some(Frame::Property(p)) => {
@@ -30,7 +29,7 @@ impl Document {
                         Literal::typed(p.text, datatype)
                             .map_err(|_| Error::Syntax("invalid typed literal"))?,
                     ),
-                    (None, None) => Term::Literal(p.context.string(p.text)),
+                    (None, None) => Term::Literal(p.context.string(p.text, &self.rdf)?),
                 };
                 if !p.attributes.is_empty() {
                     let subject = match &object {

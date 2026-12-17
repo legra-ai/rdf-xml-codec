@@ -2,12 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use iri_rfc3987::Iri;
 use quick_xml::events::BytesStart;
 
 use crate::local_entities::LocalEntities;
-use crate::scopes::NamespaceScopes;
+use crate::scopes::{AttributeName, NamespaceScopes};
 use crate::terms::check_text;
-use crate::xml_name::QualifiedName;
 use crate::{Error, ITS, RDF, Syntax};
 
 /// The RDF/XML syntax attributes and property attributes of one element.
@@ -27,12 +27,12 @@ pub(crate) struct Attributes {
     pub(crate) datatype: Option<String>,
     pub(crate) parse_type: Option<String>,
     // bounded: the attributes of one start tag, capped by the per-event input budget.
-    pub(crate) properties: BTreeMap<String, String>,
+    pub(crate) properties: BTreeMap<Iri<String>, String>,
 }
 
 impl Attributes {
     pub(crate) fn parse(
-        scopes: &NamespaceScopes,
+        scopes: &mut NamespaceScopes,
         element: &BytesStart<'_>,
         syntax: Syntax,
         entities: &LocalEntities,
@@ -45,13 +45,14 @@ impl Attributes {
             }
             let value = entities.normalize(&attr)?;
             check_text(&value)?;
-            let name = QualifiedName::parse(attr.key)?;
-            let destination = match (name.prefix(), name.local()) {
-                (Some("xml"), "base") => &mut result.base,
-                (Some("xml"), "lang") => &mut result.language,
-                _ if name.is_xml_reserved() => continue,
-                _ => {
-                    let name = scopes.attribute(name)?.qualified()?;
+            let destination = match scopes.rdf_attribute(attr.key)? {
+                AttributeName::XmlBase => &mut result.base,
+                AttributeName::XmlLang => &mut result.language,
+                AttributeName::XmlReserved => continue,
+                AttributeName::Unqualified => {
+                    return Err(Error::Syntax("expected a namespace-qualified name"));
+                }
+                AttributeName::Qualified(name) => {
                     match (
                         name.as_str().strip_prefix(RDF),
                         name.namespace(),
@@ -84,7 +85,7 @@ impl Attributes {
                         _ => {
                             if result
                                 .properties
-                                .insert(name.as_str().to_owned(), value.into_owned())
+                                .insert(name.into_owned().into_iri(), value.into_owned())
                                 .is_some()
                             {
                                 return Err(Error::Syntax("duplicate expanded attribute name"));
@@ -99,6 +100,18 @@ impl Attributes {
             }
         }
         Ok(result)
+    }
+}
+
+impl Attributes {
+    /// Whether the element sets any inherited base, language, direction, or
+    /// version state.
+    pub(crate) const fn changes_context(&self) -> bool {
+        self.base.is_some()
+            || self.language.is_some()
+            || self.rdf_version.is_some()
+            || self.direction.is_some()
+            || self.its_version.is_some()
     }
 }
 

@@ -84,12 +84,3 @@ pub(crate) enum XmlName<'a> {
     /// element without a default namespace.
     Unqualified(&'a str),
 }
-
-impl XmlName<'_> {
-    pub(crate) fn qualified(self) -> Result<ExpandedName, Error> {
-        match self {
-            Self::Qualified(name) => Ok(name),
-            Self::Unqualified(_) => Err(Error::Syntax("expected a namespace-qualified name")),
-        }
-    }
-}
