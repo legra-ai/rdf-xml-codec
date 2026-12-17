@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sample: [1, 2, 3, 4, 5, 6]
+        sample: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
       - uses: actions-rust-lang/setup-rust-toolchain@v2
@@ -45,18 +45,7 @@ jobs:
           echo "=== libc self"
           perf report -i dw.data --no-children --stdio --dsos libc.so.6 --sort symbol -g none 2>/dev/null | grep '%' | head -8 | cut -c1-150
           top=$(perf report -i dw.data --no-children --stdio --dsos libc.so.6 --sort symbol -g none 2>/dev/null | grep '%' | head -1 | sed 's/^.*\[\.\] //' | sed 's/ *$//')
-          echo "=== callers of $top"
-          perf report -i dw.data --no-children --stdio --dsos libc.so.6 --symbols "$top" -G --percent-limit 0.3 2>/dev/null | grep -E -- '--[0-9.]+%--|[0-9.]+%' | head -60 | cut -c1-200
-          echo "=== annotate $top"
-          perf annotate -i dw.data --stdio -s "$top" 2>/dev/null | grep -E '^ +[0-9]+\.[0-9]+ +:' | sort -rn | head -8 | cut -c1-150
-          while IFS= read -r name; do
-            echo "=== annotate $name"
-            perf annotate -i s0.data --stdio -l -s "$name" > ann.txt 2>&1
-            head -5 ann.txt | cut -c1-150
-            grep -E '^ +[0-9]+\.[0-9]+ +[a-z_/]' ann.txt | sort -rn | head -15 | cut -c1-150
-            grep -E '^ +[0-9]+\.[0-9]+ +:' ann.txt | sort -rn | head -12 | cut -c1-150
-            for address in $(grep -E '^ +[0-9]+\.[0-9]+ +:' ann.txt | sort -rn | head -3 | awk '{print $3}'); do
-              echo "--- around $address"
-              grep -B10 -A3 " $address" ann.txt | cut -c1-150
-            done
-          done < hot.txt
+          echo "=== callers of memmove"
+          perf report -i dw.data --no-children --stdio --symbol-filter=memmove -g caller,0.5,callee,function,percent --max-stack 8 2>&1 | grep -v '^$' | head -100 | cut -c1-180
+          echo "=== srclines"
+          perf report -i s0.data --no-children --stdio --sort srcline --percent-limit 0.35 2>/dev/null | grep '%' | head -60 | cut -c1-150
