@@ -42,13 +42,17 @@ impl WrittenName {
     /// names differ in their prefix or local-name ends.
     fn hash(text: &str) -> u64 {
         let bytes = text.as_bytes();
-        let word = |part: &[u8]| {
-            let mut word = [0; 8];
-            word[..part.len()].copy_from_slice(part);
-            u64::from_le_bytes(word)
+        let (head, tail) = match bytes.first_chunk::<8>().zip(bytes.last_chunk::<8>()) {
+            Some((head, tail)) => (u64::from_le_bytes(*head), u64::from_le_bytes(*tail)),
+            // Short names fold in byte by byte; fixed-size loads above need
+            // no copy call.
+            None => {
+                let word = bytes
+                    .iter()
+                    .fold(0, |word: u64, &byte| word << 8 | u64::from(byte));
+                (word, word)
+            }
         };
-        let head = word(&bytes[..bytes.len().min(8)]);
-        let tail = word(&bytes[bytes.len().saturating_sub(8)..]);
         (head ^ tail.rotate_left(29) ^ bytes.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
     }
 
