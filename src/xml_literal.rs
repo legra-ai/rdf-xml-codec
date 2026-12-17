@@ -84,7 +84,7 @@ impl Fragment {
                             self.push(binding.label().as_str(), limit)?;
                         }
                         self.push("=\"", limit)?;
-                        let namespace = binding.namespace().as_str();
+                        let namespace = binding.namespace().unwrap_or_default();
                         self.push(&quick_xml::escape::escape(namespace), limit)?;
                         self.push("\"", limit)?;
                     }

@@ -7,19 +7,19 @@ use rdf_structural_model::{Subject, Term, Triple};
 use super::Document;
 use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
-use crate::frame::Frame;
-use crate::terms::{blank, fresh_blank, iri, resolve, subject_term, xml_whitespace};
-use crate::{Error, RDF, RDF_FIRST, RDF_TYPE};
+use crate::frame::{Frame, Node, PropertyValue};
+use crate::terms::{blank, fresh_blank, resolve, subject_term, xml_whitespace};
+use crate::{Error, RDF};
 
 mod property;
 
 /// The expanded name of a start element and its classified attributes.
-pub(super) struct Element {
+pub(super) struct Element<'e> {
     name: Iri<String>,
-    attributes: Attributes,
+    attributes: Attributes<'e>,
 }
 
-impl Element {
+impl Element<'_> {
     fn rdf_name(&self) -> Option<&str> {
         self.name.as_str().strip_prefix(RDF)
     }
@@ -32,11 +32,10 @@ impl Document {
                 limit: self.config.max_depth,
             });
         }
-        let name = self.scopes.element(element.name())?.qualified()?;
         let element = Element {
-            name: name.into_iri(),
+            name: self.scopes.element_iri(element.name())?,
             attributes: Attributes::parse(
-                &self.scopes,
+                &mut self.scopes,
                 element,
                 self.config.syntax,
                 &self.entities,
@@ -45,7 +44,7 @@ impl Document {
         if self.frames.is_empty() && self.root_found {
             return Err(Error::Syntax("expected exactly one document element"));
         }
-        if !matches!(self.frames.last(), Some(Frame::Node { .. }))
+        if !matches!(self.frames.last(), Some(Frame::Node(_)))
             && (element.attributes.annotation.is_some()
                 || element.attributes.annotation_node_id.is_some())
         {
@@ -57,12 +56,12 @@ impl Document {
             None if element.rdf_name() == Some("RDF") => self.start_root(&element.attributes),
             None
             | Some(
-                Frame::Root(_) | Frame::Property(_) | Frame::Collection(_) | Frame::TripleTerm(_),
+                Frame::Root(_) | Frame::Property | Frame::Collection(_) | Frame::TripleTerm(_),
             ) => self.start_node(element),
             Some(Frame::XmlLiteral(_)) => {
                 unreachable!("XML literal events are handled separately")
             }
-            Some(Frame::Node { .. }) => self.start_property(element),
+            Some(Frame::Node(_)) => self.start_property(element),
         }
     }
 
@@ -77,8 +76,8 @@ impl Document {
         {
             return Err(Error::Unsupported("RDF root attributes"));
         }
-        let context = Context::document(&self.config)?.apply(attrs)?;
-        self.frames.push(Frame::Root(context));
+        let context = Context::document(self.scopes.base()).apply(attrs)?;
+        self.push_frame(Frame::Root(context));
         self.root_found = true;
         Ok(())
     }
@@ -88,8 +87,9 @@ impl Document {
             Some(Frame::Root(context)) => Ok(context.clone()),
             Some(Frame::Collection(collection)) => Ok(collection.context.clone()),
             Some(Frame::TripleTerm(term)) => Ok(term.context.clone()),
-            Some(Frame::Property(property)) => {
-                if property.object.is_some() || property.datatype.is_some() {
+            Some(Frame::Property) => {
+                let property = self.properties.innermost();
+                if !matches!(property.value, PropertyValue::Text) {
                     return Err(Error::Syntax(
                         "multiple objects or datatype on nested property",
                     ));
@@ -100,7 +100,7 @@ impl Document {
                 property.text.clear();
                 Ok(property.context.clone())
             }
-            _ => Context::document(&self.config),
+            _ => Ok(Context::document(self.scopes.base())),
         }
     }
 
@@ -109,10 +109,10 @@ impl Document {
             if attrs.about.is_some() || attrs.node_id.is_some() {
                 return Err(Error::Syntax("conflicting node identifiers"));
             }
-            return Ok(Subject::Iri(self.ids.register(id, &context.base)?));
+            return Ok(Subject::Iri(self.ids.register(id, context.base())?));
         }
         Ok(match (attrs.about.as_deref(), attrs.node_id.as_deref()) {
-            (Some(about), None) => Subject::Iri(resolve(about, &context.base)?),
+            (Some(about), None) => Subject::Iri(resolve(about, context.base())?),
             (None, Some(id)) => Subject::BlankNode(blank(&self.config, id)?),
             (None, None) => {
                 Subject::BlankNode(fresh_blank(&self.config, &mut self.anonymous_nodes)?)
@@ -121,9 +121,9 @@ impl Document {
         })
     }
 
-    fn start_node(&mut self, element: Element) -> Result<(), Error> {
+    fn start_node(&mut self, element: Element<'_>) -> Result<(), Error> {
         let inherited = self.inherited_context()?;
-        let context = inherited.apply(&element.attributes)?;
+        let context = self.languages.derive(inherited, &element.attributes)?;
         let attrs = &element.attributes;
         if attrs.resource.is_some() || attrs.datatype.is_some() || attrs.parse_type.is_some() {
             return Err(Error::Unsupported("node property attributes"));
@@ -138,7 +138,7 @@ impl Document {
             }
             self.output.triple(Triple::new(
                 subject.clone(),
-                iri(RDF_TYPE.to_owned())?,
+                self.rdf.type_.clone(),
                 Term::Iri(element.name),
             ));
         }
@@ -149,30 +149,27 @@ impl Document {
             self.config.max_literal_bytes,
         );
         match self.frames.last_mut() {
-            Some(Frame::Property(property)) => {
+            Some(Frame::Property) => {
+                let property = self.properties.innermost();
                 property.nested_node = true;
-                property.object = Some(subject_term(&subject));
+                property.value = PropertyValue::Object(subject_term(&subject));
             }
             Some(Frame::Collection(collection)) => {
                 // Only the latest cell survives between items.
                 let cell = fresh_blank(&self.config, &mut self.anonymous_nodes)?;
-                let link = collection.link(Term::BlankNode(cell.clone()))?;
+                let link = collection.link(Term::BlankNode(cell.clone()), &self.rdf.rest());
                 self.output
                     .statement(link, std::mem::take(&mut collection.identity));
                 self.output.triple(Triple::new(
                     Subject::BlankNode(cell.clone()),
-                    iri(RDF_FIRST.to_owned())?,
+                    self.rdf.first(),
                     subject_term(&subject),
                 ));
                 collection.tail = Some(cell);
             }
             _ => {}
         }
-        self.frames.push(Frame::Node {
-            context,
-            subject,
-            members: 0,
-        });
+        self.push_frame(Node::frame(context, subject));
         self.root_found = true;
         Ok(())
     }

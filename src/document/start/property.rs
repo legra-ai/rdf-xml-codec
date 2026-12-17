@@ -7,20 +7,25 @@ use super::Element;
 use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
 use crate::document::Document;
-use crate::frame::{Collection, Frame, Property, StatementIdentity, TripleTerm, XmlLiteral};
+use crate::frame::{
+    Collection, Frame, Node, Property, PropertyValue, StatementIdentity, TripleTerm, XmlLiteral,
+};
 use crate::terms::{blank, fresh_blank, iri, resolve};
 use crate::{Error, RDF, Syntax, xml_literal};
 
-/// A property element's predicate, subject, context, and statement identity.
+/// A property element's predicate, context, and statement identity. Its
+/// subject is the enclosing node's.
 struct Head {
-    subject: Subject,
     predicate: Iri<String>,
     context: Context,
     identity: StatementIdentity,
 }
 
 impl Document {
-    pub(in crate::document) fn start_property(&mut self, element: Element) -> Result<(), Error> {
+    pub(in crate::document) fn start_property(
+        &mut self,
+        element: Element<'_>,
+    ) -> Result<(), Error> {
         let rdf_name = element.rdf_name();
         let attrs = &element.attributes;
         if attrs.about.is_some() {
@@ -32,34 +37,30 @@ impl Document {
             return Err(Error::Syntax("reserved RDF property name"));
         }
         let is_member = rdf_name == Some("li");
-        let Some(Frame::Node {
-            context,
-            subject,
-            members,
-        }) = self.frames.last_mut()
-        else {
+        let Some(Frame::Node(node)) = self.frames.last_mut() else {
             unreachable!("property elements start inside a node");
         };
-        let context = context.clone().apply(attrs)?;
-        let subject = subject.clone();
+        let context = node.context.clone();
+        let Element { name, attributes } = element;
+        let attrs = &attributes;
+        let context = self.languages.derive(context, attrs)?;
         let predicate = if is_member {
             // Every list item consumes document bytes. The input
             // budget bounds the number of increments by usize::MAX.
-            *members += 1;
-            iri(format!("{RDF}_{members}"))?
+            node.members += 1;
+            iri(format!("{RDF}_{}", node.members))?
         } else {
-            element.name.clone()
+            name
         };
         let identity = self.statement_identity(attrs, &context)?;
         let head = Head {
-            subject,
             predicate,
             context,
             identity,
         };
         match attrs.parse_type.as_deref() {
             Some(parse_type) => self.start_parse_type(parse_type, attrs, head),
-            None => self.start_plain_property(element.attributes, head),
+            None => self.start_plain_property(attributes, head),
         }
     }
 
@@ -71,23 +72,20 @@ impl Document {
         let reification = attrs
             .id
             .as_deref()
-            .map(|id| self.ids.register(id, &context.base))
+            .map(|id| self.ids.register(id, context.base()))
             .transpose()?;
         let annotation = match (
             attrs.annotation.as_deref(),
             attrs.annotation_node_id.as_deref(),
         ) {
-            (Some(reference), None) => Some(Subject::Iri(resolve(reference, &context.base)?)),
+            (Some(reference), None) => Some(Subject::Iri(resolve(reference, context.base())?)),
             (None, Some(label)) => Some(Subject::BlankNode(blank(&self.config, label)?)),
             (None, None) => None,
             (Some(_), Some(_)) => {
                 return Err(Error::Syntax("conflicting RDF annotation identifiers"));
             }
         };
-        Ok(StatementIdentity {
-            reification,
-            annotation,
-        })
+        Ok(StatementIdentity::new(reification, annotation))
     }
 
     fn start_parse_type(
@@ -108,19 +106,19 @@ impl Document {
             }));
         }
         let Head {
-            subject,
             predicate,
             context,
             identity,
         } = head;
-        if parse_type == "Triple" && context.triple_terms {
+        let subject = self.enclosing_subject();
+        if parse_type == "Triple" && context.triple_terms() {
             if identity.is_some() {
                 return Err(Error::Syntax(
                     "statement identity on a triple term property",
                 ));
             }
             self.output.begin_capture();
-            self.frames.push(Frame::TripleTerm(Box::new(TripleTerm {
+            self.push_frame(Frame::TripleTerm(Box::new(TripleTerm {
                 subject,
                 predicate,
                 context,
@@ -128,7 +126,7 @@ impl Document {
         } else if !matches!(parse_type, "Resource" | "Collection") {
             // The parseTypeOther production shares XML literal semantics.
             // Triple is reserved only in the RDF 1.2 grammar.
-            self.frames.push(Frame::XmlLiteral(Box::new(XmlLiteral {
+            self.push_frame(Frame::XmlLiteral(Box::new(XmlLiteral {
                 emit: self.config.syntax == Syntax::Rdf11 || parse_type != "Triple",
                 subject,
                 predicate,
@@ -136,7 +134,7 @@ impl Document {
                 fragment: xml_literal::Fragment::default(),
             })));
         } else if parse_type == "Collection" {
-            self.frames.push(Frame::Collection(Box::new(Collection {
+            self.push_frame(Frame::Collection(Box::new(Collection {
                 identity,
                 subject,
                 predicate,
@@ -149,18 +147,14 @@ impl Document {
                 Triple::new(subject, predicate, Term::BlankNode(resource.clone())),
                 identity,
             );
-            self.frames.push(Frame::Node {
-                context,
-                subject: Subject::BlankNode(resource),
-                members: 0,
-            });
+            self.push_frame(Node::frame(context, Subject::BlankNode(resource)));
         }
         Ok(())
     }
 
-    fn start_plain_property(&mut self, attrs: Attributes, head: Head) -> Result<(), Error> {
+    fn start_plain_property(&mut self, attrs: Attributes<'_>, head: Head) -> Result<(), Error> {
         let object = match (attrs.resource.as_deref(), attrs.node_id.as_deref()) {
-            (Some(reference), None) => Some(Term::Iri(resolve(reference, &head.context.base)?)),
+            (Some(reference), None) => Some(Term::Iri(resolve(reference, head.context.base())?)),
             (None, Some(id)) => Some(Term::BlankNode(blank(&self.config, id)?)),
             (None, None) if !attrs.properties.is_empty() => Some(Term::BlankNode(fresh_blank(
                 &self.config,
@@ -172,7 +166,7 @@ impl Document {
         let datatype = attrs
             .datatype
             .as_deref()
-            .map(|value| resolve(value, &head.context.base))
+            .map(|value| self.datatypes.resolve(value, head.context.shared_base()))
             .transpose()?;
         if !attrs.properties.is_empty() && datatype.is_some() {
             return Err(Error::Unsupported("datatype with property attributes"));
@@ -180,17 +174,20 @@ impl Document {
         if object.is_some() && datatype.is_some() {
             return Err(Error::Syntax("literal datatype on resource property"));
         }
-        self.frames.push(Frame::Property(Box::new(Property {
+        self.properties.push(Property {
             identity: head.identity,
-            subject: head.subject,
             predicate: head.predicate,
             context: head.context,
-            datatype,
-            object,
+            value: match (object, datatype) {
+                (Some(object), _) => PropertyValue::Object(object),
+                (None, Some(datatype)) => PropertyValue::Typed(datatype),
+                (None, None) => PropertyValue::Text,
+            },
             text: String::new(),
             nested_node: false,
             attributes: attrs.properties,
-        })));
+        });
+        self.push_frame(Frame::Property);
         Ok(())
     }
 }

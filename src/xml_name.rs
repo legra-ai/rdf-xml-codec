@@ -50,14 +50,21 @@ impl<'a> QualifiedName<'a> {
 #[derive(Clone)]
 pub(crate) struct ExpandedName {
     iri: Iri<String>,
-    local_start: usize,
+    /// Where the local name starts; names are capped by the per-event
+    /// input budget, and a name beyond 4 GiB is refused.
+    local_start: u32,
 }
 
 impl ExpandedName {
     /// Wrap the IRI that a prefix map expanded from `local`.
-    pub(crate) fn expanded(iri: Iri<String>, local: &str) -> Self {
-        let local_start = iri.as_str().len() - local.len();
-        Self { iri, local_start }
+    pub(crate) fn expanded(iri: Iri<String>, local: &str) -> Result<Self, Error> {
+        let local_start = u32::try_from(iri.as_str().len() - local.len())
+            .map_err(|_| Error::Syntax("expanded XML name exceeds 4 GiB"))?;
+        Ok(Self { iri, local_start })
+    }
+
+    fn local_start(&self) -> usize {
+        self.local_start as usize
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -65,11 +72,11 @@ impl ExpandedName {
     }
 
     pub(crate) fn namespace(&self) -> &str {
-        &self.iri.as_str()[..self.local_start]
+        &self.iri.as_str()[..self.local_start()]
     }
 
     pub(crate) fn local(&self) -> &str {
-        &self.iri.as_str()[self.local_start..]
+        &self.iri.as_str()[self.local_start()..]
     }
 
     pub(crate) fn into_iri(self) -> Iri<String> {
@@ -83,13 +90,4 @@ pub(crate) enum XmlName<'a> {
     /// A name with no namespace: an unprefixed attribute, or an unprefixed
     /// element without a default namespace.
     Unqualified(&'a str),
-}
-
-impl XmlName<'_> {
-    pub(crate) fn qualified(self) -> Result<ExpandedName, Error> {
-        match self {
-            Self::Qualified(name) => Ok(name),
-            Self::Unqualified(_) => Err(Error::Syntax("expected a namespace-qualified name")),
-        }
-    }
 }

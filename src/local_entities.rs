@@ -114,6 +114,21 @@ impl LocalEntities {
 
     /// Refuse a start tag whose attribute values would expand beyond the
     /// event budget, before any value is expanded.
+    /// Normalize `attr`, borrowing its value from the event when
+    /// normalization leaves it unchanged.
+    pub(crate) fn normalize_value<'e>(&self, attr: Attribute<'e>) -> Result<Cow<'e, str>, Error> {
+        let normalized = self.normalize(&attr)?;
+        let unchanged = matches!(
+            (&normalized, &attr.value),
+            (Cow::Borrowed(text), Cow::Borrowed(raw)) if std::ptr::eq(*text, *raw)
+        );
+        if unchanged {
+            drop(normalized);
+            return Ok(attr.value);
+        }
+        Ok(Cow::Owned(normalized.into_owned()))
+    }
+
     pub(crate) fn check_start(&self, element: &BytesStart<'_>, limit: usize) -> Result<(), Error> {
         if self.values.is_empty() {
             return Ok(());

@@ -57,29 +57,31 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     }
 
     /// Pull the next triple, or `None` once the document is complete.
+    ///
+    /// A scheduled triple moves straight from the emission queue to the
+    /// caller; only a shortfall reads the next XML event.
     pub async fn next_triple(&mut self) -> Result<Option<Triple>, Error> {
-        if self.state == State::Failed {
-            return Err(Error::Failed);
+        loop {
+            if self.state == State::Failed {
+                return Err(Error::Failed);
+            }
+            match self.document.next_triple() {
+                Ok(Some(triple)) => return Ok(Some(triple)),
+                Ok(None) if self.state == State::Complete => return Ok(None),
+                Ok(None) => {}
+                Err(error) => return Err(self.fail(error)),
+            }
+            match self.read_event().await {
+                Ok(Progress::Complete) => self.state = State::Complete,
+                Ok(Progress::Reading) => {}
+                Err(error) => return Err(self.fail(error)),
+            }
         }
-        let result = self.pull().await;
-        if result.is_err() {
-            self.state = State::Failed;
-        }
-        result
     }
 
-    async fn pull(&mut self) -> Result<Option<Triple>, Error> {
-        loop {
-            if let Some(triple) = self.document.output.next()? {
-                return Ok(Some(triple));
-            }
-            if self.state == State::Complete {
-                return Ok(None);
-            }
-            if self.read_event().await? == Progress::Complete {
-                self.state = State::Complete;
-            }
-        }
+    fn fail(&mut self, error: Error) -> Error {
+        self.state = State::Failed;
+        error
     }
 
     async fn read_event(&mut self) -> Result<Progress, Error> {
