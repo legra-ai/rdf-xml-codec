@@ -70,11 +70,14 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
             if self.reading {
                 return Err(self.fail(Error::Interrupted));
             }
-            match self.document.next_triple() {
-                Ok(Some(triple)) => return Ok(Some(triple)),
-                Ok(None) if self.state == State::Complete => return Ok(None),
+            // A scheduled triple is returned as the result it arrived in,
+            // without unpacking it.
+            let next = self.document.next_triple();
+            match &next {
+                Ok(Some(_)) => return next,
+                Ok(None) if self.state == State::Complete => return next,
                 Ok(None) => {}
-                Err(error) => return Err(self.fail(error)),
+                Err(_) => return next.inspect_err(|_| self.state = State::Failed),
             }
             // Events already in the input window are handled without
             // awaiting; only a refill suspends.

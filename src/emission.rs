@@ -193,6 +193,10 @@ impl Output {
 
     /// Yield the next scheduled triple that is not captured by a triple term.
     pub(crate) fn next(&mut self, rdf: &Vocabulary) -> Result<Option<Triple>, Error> {
+        // The common case moves the ready triple straight into the result.
+        if self.ready.is_some() && self.captures.is_empty() {
+            return Ok(self.ready.take());
+        }
         loop {
             let triple = if let Some(triple) = self.ready.take() {
                 triple
