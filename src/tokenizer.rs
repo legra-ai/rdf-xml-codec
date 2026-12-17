@@ -10,6 +10,7 @@ mod open_names;
 mod scan;
 
 use std::borrow::Cow;
+use std::task::{Context, Poll, ready};
 
 use quick_xml::errors::IllFormedError;
 use quick_xml::events::{
@@ -85,7 +86,7 @@ impl<R> Tokenizer<R> {
 
 impl<R> Tokenizer<R> {
     /// The next XML event, borrowed from the input window until the next
-    /// call, or `None` when the window ends before it: [`Self::fill`] then
+    /// call, or `None` when the window ends before it: [`Self::poll_fill`] then
     /// reads more input. Whitespace-only text is consumed instead of
     /// reported while `ignored` says the caller would ignore it; it still
     /// counts as its own event against the event budget.
@@ -160,10 +161,10 @@ impl<R> Tokenizer<R> {
 }
 
 impl<R: AsyncRead + Unpin> Tokenizer<R> {
-    /// Reads more input after the window.
-    pub(crate) async fn fill(&mut self) -> Result<(), Error> {
-        let filled = self.input.fill().await;
-        self.budgeted(filled)
+    /// Reads more input after the window; a pending poll may be repeated.
+    pub(crate) fn poll_fill(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
+        let filled = ready!(self.input.poll_fill(cx));
+        Poll::Ready(self.budgeted(filled))
     }
 }
 

@@ -191,12 +191,19 @@ impl Output {
             .ok_or(Error::Syntax("triple term content emits no triples"))
     }
 
+    /// Whether the next triple is ready to yield as it is: scheduled alone
+    /// and not captured by a triple term.
+    pub(crate) const fn has_ready(&self) -> bool {
+        self.ready.is_some() && self.captures.is_empty()
+    }
+
+    /// Move out the triple [`Self::has_ready`] found.
+    pub(crate) fn take_ready(&mut self) -> Triple {
+        self.ready.take().expect("a ready triple")
+    }
+
     /// Yield the next scheduled triple that is not captured by a triple term.
     pub(crate) fn next(&mut self, rdf: &Vocabulary) -> Result<Option<Triple>, Error> {
-        // The common case moves the ready triple straight into the result.
-        if self.ready.is_some() && self.captures.is_empty() {
-            return Ok(self.ready.take());
-        }
         loop {
             let triple = if let Some(triple) = self.ready.take() {
                 triple

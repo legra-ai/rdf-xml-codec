@@ -64,6 +64,16 @@ impl Document {
         }
     }
 
+    /// Whether a completed triple waits to be yielded as it is.
+    pub(crate) const fn has_ready_triple(&self) -> bool {
+        self.output.has_ready()
+    }
+
+    /// Move out the triple [`Self::has_ready_triple`] found.
+    pub(crate) fn take_ready_triple(&mut self) -> Triple {
+        self.output.take_ready()
+    }
+
     /// The next completed triple, if one is scheduled.
     pub(crate) fn next_triple(&mut self) -> Result<Option<Triple>, Error> {
         self.output.next(&self.rdf)

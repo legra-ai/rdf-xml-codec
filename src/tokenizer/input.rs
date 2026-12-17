@@ -4,10 +4,10 @@
 //! Each read is checked as UTF-8 once, as a whole, so events are lent out
 //! as text without checking every event again.
 
-use std::future::poll_fn;
 use std::pin::Pin;
 use std::str::Utf8Error;
 use std::sync::Arc;
+use std::task::{Context, Poll, ready};
 
 use tokio::io::{AsyncRead, ReadBuf};
 
@@ -99,10 +99,11 @@ impl<R> Input<R> {
 }
 
 impl<R: AsyncRead + Unpin> Input<R> {
-    /// Reads more text after the window.
-    pub(super) async fn fill(&mut self) -> Result<(), Error> {
+    /// Reads more text after the window. Every poll starts from the same
+    /// state until the read completes, so a pending poll may be repeated.
+    pub(super) fn poll_fill(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
         if let Some(error) = self.invalid {
-            return Err(Error::Xml(error.into()));
+            return Poll::Ready(Err(Error::Xml(error.into())));
         }
         if self.start > 0 {
             self.text.drain(..self.start);
@@ -112,23 +113,18 @@ impl<R: AsyncRead + Unpin> Input<R> {
             .min(usize::try_from(self.unread).unwrap_or(usize::MAX));
         if room == 0 {
             self.exhausted = true;
-            return Ok(());
+            return Poll::Ready(Ok(()));
         }
-        let target = &mut self.read[self.carried..self.carried + room];
-        let inner = &mut self.inner;
-        let count = poll_fn(|cx| {
-            let mut read = ReadBuf::new(&mut *target);
-            Pin::new(&mut *inner)
-                .poll_read(cx, &mut read)
-                .map_ok(|()| read.filled().len())
-        })
-        .await
-        .map_err(|error| Error::Io(Arc::new(error)))?;
+        let mut read = ReadBuf::new(&mut self.read[self.carried..self.carried + room]);
+        if let Err(error) = ready!(Pin::new(&mut self.inner).poll_read(cx, &mut read)) {
+            return Poll::Ready(Err(Error::Io(Arc::new(error))));
+        }
+        let count = read.filled().len();
         self.unread -= count as u64;
         if count == 0 {
             self.exhausted = true;
         }
         self.decode(self.carried + count);
-        Ok(())
+        Poll::Ready(Ok(()))
     }
 }

@@ -1,11 +1,17 @@
 //! The pull reader: one XML event read per scheduled-triple shortfall.
 
+use std::task::{Context, Poll, ready};
+
 use rdf_structural_model::Triple;
 use tokio::io::AsyncRead;
+
+use self::next_triple::NextTriple;
 
 use crate::document::{Document, Progress};
 use crate::tokenizer::Tokenizer;
 use crate::{Config, Error};
+
+mod next_triple;
 
 /// The source may read ahead by at most one read of this size.
 const READ_AHEAD_BYTES: usize = 4096;
@@ -62,39 +68,48 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     ///
     /// A scheduled triple moves straight from the emission queue to the
     /// caller; only a shortfall reads the next XML event.
-    pub async fn next_triple(&mut self) -> Result<Option<Triple>, Error> {
+    pub fn next_triple(&mut self) -> impl Future<Output = Result<Option<Triple>, Error>> + '_ {
+        NextTriple::new(self)
+    }
+
+    /// The next result reachable from the input already buffered, or
+    /// `Pending` when the input window must be refilled first; no waker is
+    /// registered, the caller refills.
+    fn poll_buffered(&mut self) -> Poll<Result<Option<Triple>, Error>> {
         loop {
             if self.state == State::Failed {
-                return Err(Error::Failed);
+                return Poll::Ready(Err(Error::Failed));
             }
             if self.reading {
-                return Err(self.fail(Error::Interrupted));
+                return Poll::Ready(Err(self.fail(Error::Interrupted)));
             }
-            // A scheduled triple is returned as the result it arrived in,
-            // without unpacking it.
-            let next = self.document.next_triple();
-            match &next {
-                Ok(Some(_)) => return next,
-                Ok(None) if self.state == State::Complete => return next,
+            // A lone ready triple moves straight into the result.
+            if self.document.has_ready_triple() {
+                return Poll::Ready(Ok(Some(self.document.take_ready_triple())));
+            }
+            match self.document.next_triple() {
+                Ok(Some(triple)) => return Poll::Ready(Ok(Some(triple))),
+                Ok(None) if self.state == State::Complete => return Poll::Ready(Ok(None)),
                 Ok(None) => {}
-                Err(_) => return next.inspect_err(|_| self.state = State::Failed),
+                Err(error) => return Poll::Ready(Err(self.fail(error))),
             }
             // Events already in the input window are handled without
             // awaiting; only a refill suspends.
             match self.handle_buffered_event() {
                 Ok(Some(Progress::Complete)) => self.state = State::Complete,
                 Ok(Some(Progress::Reading)) => {}
-                Ok(None) => {
-                    self.reading = true;
-                    let filled = self.source.fill().await;
-                    self.reading = false;
-                    if let Err(error) = filled {
-                        return Err(self.fail(error));
-                    }
-                }
-                Err(error) => return Err(self.fail(error)),
+                Ok(None) => return Poll::Pending,
+                Err(error) => return Poll::Ready(Err(self.fail(error))),
             }
         }
+    }
+
+    /// Refill the input window for the call that found it short.
+    fn poll_refill(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
+        self.reading = true;
+        let filled = ready!(self.source.poll_fill(cx));
+        self.reading = false;
+        Poll::Ready(filled.map_err(|error| self.fail(error)))
     }
 
     fn fail(&mut self, error: Error) -> Error {
