@@ -6,7 +6,6 @@ use common::{read_all, read_first};
 
 use std::num::NonZeroUsize;
 
-use iri_namespace::ExpansionError;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{Literal, Subject, Term, Triple};
 use rdf_xml_codec::{Config, Error, WriteError, Writer};
@@ -55,7 +54,7 @@ async fn an_undeclared_default_namespace_leaves_names_unqualified() {
 }
 
 #[tokio::test]
-async fn undeclared_and_reserved_prefixes_are_refused() {
+async fn undeclared_prefixes_are_refused_and_reserved_prefixes_read() {
     let undeclared = br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
       <u:Thing rdf:about="urn:s"/>
     </rdf:RDF>"#;
@@ -67,10 +66,27 @@ async fn undeclared_and_reserved_prefixes_are_refused() {
         br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:xmlx="urn:x:">
       <xmlx:Thing rdf:about="urn:s"/>
     </rdf:RDF>"#;
-    assert!(matches!(
-        read_first(reserved.as_slice(), &config(4096)).await,
-        Err(Error::Name(ExpansionError::PrefixNotUsable { .. }))
-    ));
+    let triple = read_first(reserved.as_slice(), &config(4096))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(triple.object(), &Term::Iri(iri("urn:x:Thing")));
+}
+
+#[tokio::test]
+async fn relative_namespace_names_resolve_against_the_document_base() {
+    let xml =
+        br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:v="vocab#">
+      <v:Thing rdf:about="urn:s"/>
+    </rdf:RDF>"#;
+    let triple = read_first(xml.as_slice(), &config(4096))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        triple.object(),
+        &Term::Iri(iri("https://example.org/a/vocab#Thing"))
+    );
 }
 
 #[tokio::test]

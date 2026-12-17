@@ -14,7 +14,7 @@ include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICEN
 [dependencies]
 thiserror = "2"
 iri-rfc3987 = "0.3.22"
-iri-namespace = "0.2.25"
+iri-namespace = "0.2.27"
 rdf-structural-model = "0.7.32"
 rdf-reasoning = "2.23.11"
 quick-xml = { version = "0.42.0", features = ["async-tokio"] }

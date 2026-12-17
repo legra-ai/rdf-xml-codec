@@ -3,7 +3,7 @@
 use iri_namespace::{
     ExpansionError, NameSyntax, PrefixBinding, PrefixLabel, PrefixMap, RedeclarationPolicy,
 };
-use iri_rfc3987::Iri;
+use iri_rfc3987::{Iri, IriRef};
 use quick_xml::events::BytesStart;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::name::{PrefixDeclaration, QName};
@@ -19,7 +19,7 @@ const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
 /// namespace undeclared with `xmlns=""`.
 struct NamespaceDeclaration {
     label: PrefixLabel<String>,
-    namespace: Option<Iri<String>>,
+    namespace: Option<IriRef<String>>,
 }
 
 impl NamespaceDeclaration {
@@ -54,8 +54,8 @@ impl NamespaceDeclaration {
                 namespace: None,
             });
         }
-        let namespace = Iri::parse_owned(namespace.into_owned())
-            .map_err(|_| Error::Unsupported("relative namespace name"))?;
+        let namespace = IriRef::parse_owned(namespace.into_owned())
+            .map_err(|_| Error::Syntax("invalid namespace IRI reference"))?;
         Ok(Self {
             label,
             namespace: Some(namespace),
@@ -82,8 +82,10 @@ pub(crate) struct NamespaceScopes {
 }
 
 impl NamespaceScopes {
-    pub(crate) fn new() -> Self {
+    /// Relative namespace names resolve against the document `base`.
+    pub(crate) fn new(base: &Iri<String>) -> Self {
         let mut map = PrefixMap::new(RedeclarationPolicy::Replace);
+        map.set_base(Some(base.clone()));
         map.declare(
             PrefixLabel::try_new("xml".to_owned()).expect("xml is an NCName"),
             Iri::parse_owned(XML.to_owned()).expect("the XML namespace is an IRI"),
@@ -117,19 +119,15 @@ impl NamespaceScopes {
         if declarations.is_empty() {
             return Ok(());
         }
-        let mut map = PrefixMap::new(RedeclarationPolicy::Replace);
-        for binding in self.current().iter() {
-            if !declarations.iter().any(|d| &d.label == binding.label()) {
-                Self::declare(&mut map, binding.clone())?;
-            }
-        }
+        let mut map = self.current().clone();
         let mut declared = Vec::with_capacity(declarations.len());
         for declaration in declarations {
-            if let Some(namespace) = declaration.namespace {
-                Self::declare(
+            match declaration.namespace {
+                Some(namespace) => Self::declare(
                     &mut map,
                     PrefixBinding::new(declaration.label.clone(), namespace),
-                )?;
+                )?,
+                None => drop(map.undeclare(declaration.label.as_str())),
             }
             declared.push(declaration.label);
         }
@@ -178,28 +176,23 @@ impl NamespaceScopes {
     pub(crate) fn element<'a>(&self, name: QName<'a>) -> Result<XmlName<'a>, Error> {
         let name = QualifiedName::parse(name)?;
         match name.prefix() {
-            Some(prefix) => self.prefixed(prefix, name.local()).map(XmlName::Qualified),
-            None => match self.current().get("") {
-                Some(default) => {
-                    ExpandedName::join(default.namespace(), name.local()).map(XmlName::Qualified)
-                }
-                None => Ok(XmlName::Unqualified(name.local())),
-            },
+            Some(prefix) => self.expand(prefix, name.local()).map(XmlName::Qualified),
+            None if self.current().get_in("", NameSyntax::RdfXml).is_some() => {
+                self.expand("", name.local()).map(XmlName::Qualified)
+            }
+            None => Ok(XmlName::Unqualified(name.local())),
         }
     }
 
     /// Resolve an attribute name; unprefixed attributes have no namespace.
     pub(crate) fn attribute<'a>(&self, name: QualifiedName<'a>) -> Result<XmlName<'a>, Error> {
         match name.prefix() {
-            Some(prefix) => self.prefixed(prefix, name.local()).map(XmlName::Qualified),
+            Some(prefix) => self.expand(prefix, name.local()).map(XmlName::Qualified),
             None => Ok(XmlName::Unqualified(name.local())),
         }
     }
 
-    fn prefixed(&self, prefix: &str, local: &str) -> Result<ExpandedName, Error> {
-        if let Some(reserved) = self.current().get(prefix).filter(|_| prefix == "xml") {
-            return ExpandedName::join(reserved.namespace(), local);
-        }
+    fn expand(&self, prefix: &str, local: &str) -> Result<ExpandedName, Error> {
         let iri = self
             .current()
             .expand(prefix, local, NameSyntax::RdfXml)

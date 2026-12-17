@@ -37,6 +37,7 @@ pub(crate) struct Document {
 impl Document {
     pub(crate) fn new(config: Config) -> Self {
         let ids = IdRegistry::new(config.max_bytes.get());
+        let scopes = NamespaceScopes::new(&config.base);
         Self {
             config,
             frames: Vec::new(),
@@ -44,7 +45,7 @@ impl Document {
             anonymous_nodes: 0,
             ids,
             declaration_seen: false,
-            scopes: NamespaceScopes::new(),
+            scopes,
             doctype_seen: false,
             entities: LocalEntities::default(),
             output: Output::default(),
