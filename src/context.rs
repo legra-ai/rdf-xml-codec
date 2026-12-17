@@ -51,6 +51,7 @@ impl Context {
     }
 
     /// A plain literal in this context's language and direction.
+    #[inline]
     pub(crate) fn string(&self, value: String, rdf: &Vocabulary) -> Result<Literal, Error> {
         let state = &*self.0;
         let metadata = match (&state.language, state.direction.filter(|_| state.rdf12)) {

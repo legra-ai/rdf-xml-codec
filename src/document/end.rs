@@ -22,19 +22,30 @@ impl Document {
                 self.output.statement(link, collection.identity);
             }
             Some(Frame::Property) => {
-                let p = self.properties.pop();
-                let object = match p.value {
-                    PropertyValue::Object(object) if p.text.is_empty() => object,
-                    PropertyValue::Object(_) => {
-                        return Err(Error::Syntax("text in resource property"));
+                let entry = self.properties.close();
+                let text = std::mem::take(&mut entry.text);
+                let object = if matches!(entry.value, PropertyValue::Text) {
+                    Term::Literal(entry.context.string(text, &self.rdf)?)
+                } else {
+                    match std::mem::replace(&mut entry.value, PropertyValue::Text) {
+                        PropertyValue::Object(object) if text.is_empty() => object,
+                        PropertyValue::Object(_) => {
+                            return Err(Error::Syntax("text in resource property"));
+                        }
+                        PropertyValue::Typed(datatype) => Term::Literal(
+                            Literal::typed(text, datatype)
+                                .map_err(|_| Error::Syntax("invalid typed literal"))?,
+                        ),
+                        PropertyValue::Text => unreachable!("a text value is checked first"),
                     }
-                    PropertyValue::Typed(datatype) => Term::Literal(
-                        Literal::typed(p.text, datatype)
-                            .map_err(|_| Error::Syntax("invalid typed literal"))?,
-                    ),
-                    PropertyValue::Text => Term::Literal(p.context.string(p.text, &self.rdf)?),
                 };
-                if !p.attributes.is_empty() {
+                let predicate = entry
+                    .predicate
+                    .take()
+                    .expect("an open property's predicate");
+                let identity = std::mem::take(&mut entry.identity);
+                let attributes = std::mem::take(&mut entry.attributes);
+                if !attributes.is_empty() {
                     let subject = match &object {
                         Term::Iri(iri) => Subject::Iri(iri.clone()),
                         Term::BlankNode(blank) => Subject::BlankNode(blank.clone()),
@@ -42,16 +53,17 @@ impl Document {
                             return Err(Error::Syntax("property attributes require a resource"));
                         }
                     };
+                    let context = entry.context.clone();
                     self.output.attributes(
-                        p.attributes,
+                        attributes,
                         subject,
-                        p.context,
+                        context,
                         self.config.max_literal_bytes,
                     );
                 }
                 self.output.statement(
-                    Triple::new(self.enclosing_subject(), p.predicate, object),
-                    p.identity,
+                    Triple::new(self.enclosing_subject(), predicate, object),
+                    identity,
                 );
             }
             _ => {}

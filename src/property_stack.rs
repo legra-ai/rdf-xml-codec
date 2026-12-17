@@ -1,6 +1,11 @@
 //! The state of the open property elements, kept apart from the frames.
 
-use crate::frame::Property;
+use std::collections::BTreeMap;
+
+use iri_rfc3987::Iri;
+
+use crate::context::Context;
+use crate::frame::{Property, PropertyValue, StatementIdentity};
 
 /// Open property elements, innermost last.
 ///
@@ -9,8 +14,11 @@ use crate::frame::Property;
 /// property element allocates nothing once the list has reached the
 /// document's property nesting.
 pub(crate) struct PropertyStack {
-    // bounded: one entry per open property frame, at most the element depth limit.
-    open: Vec<Property>,
+    // bounded: one entry per property nesting level reached, at most the element depth limit.
+    entries: Vec<Property>,
+    /// The open entries, a prefix of `entries`; the rest are closed and
+    /// wait for reuse.
+    open: usize,
 }
 
 impl PropertyStack {
@@ -18,26 +26,53 @@ impl PropertyStack {
     /// common nesting.
     pub(crate) fn new() -> Self {
         Self {
-            open: Vec::with_capacity(2),
+            entries: Vec::with_capacity(2),
+            open: 0,
         }
     }
 
-    pub(crate) fn push(&mut self, property: Property) {
-        self.open.reserve_exact(1);
-        self.open.push(property);
+    /// Open the entry of a new innermost property element, reusing a
+    /// closed entry when one is left at this depth.
+    #[inline]
+    pub(crate) fn open(
+        &mut self,
+        identity: StatementIdentity,
+        predicate: Iri<String>,
+        context: Context,
+        value: PropertyValue,
+        attributes: BTreeMap<Iri<String>, String>,
+    ) {
+        match self.entries.get_mut(self.open) {
+            Some(entry) => entry.reopen(identity, predicate, context, value, attributes),
+            None => {
+                self.entries.reserve_exact(1);
+                self.entries.push(Property::new(
+                    identity, predicate, context, value, attributes,
+                ));
+            }
+        }
+        self.open += 1;
     }
 
-    pub(crate) fn pop(&mut self) -> Property {
-        self.open.pop().expect("a property frame owns an entry")
+    /// Close the innermost entry and lend it out so its parts are taken in
+    /// place, as [`Property`] describes.
+    pub(crate) fn close(&mut self) -> &mut Property {
+        self.open = self
+            .open
+            .checked_sub(1)
+            .expect("a property frame owns an entry");
+        &mut self.entries[self.open]
     }
 
     pub(crate) fn innermost(&mut self) -> &mut Property {
-        self.open
-            .last_mut()
-            .expect("a property frame owns an entry")
+        let innermost = self
+            .open
+            .checked_sub(1)
+            .expect("a property frame owns an entry");
+        &mut self.entries[innermost]
     }
 
     pub(crate) fn last(&self) -> Option<&Property> {
-        self.open.last()
+        self.entries[..self.open].last()
     }
 }

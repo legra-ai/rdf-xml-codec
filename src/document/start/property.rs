@@ -8,7 +8,7 @@ use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
 use crate::document::Document;
 use crate::frame::{
-    Collection, Frame, Node, Property, PropertyValue, StatementIdentity, TripleTerm, XmlLiteral,
+    Collection, Frame, Node, PropertyValue, StatementIdentity, TripleTerm, XmlLiteral,
 };
 use crate::terms::{blank, fresh_blank, iri, resolve};
 use crate::{Error, RDF, Syntax, xml_literal};
@@ -178,19 +178,18 @@ impl Document {
         if object.is_some() && datatype.is_some() {
             return Err(Error::Syntax("literal datatype on resource property"));
         }
-        self.properties.push(Property {
-            identity: head.identity,
-            predicate: head.predicate,
-            context: head.context,
-            value: match (object, datatype) {
-                (Some(object), _) => PropertyValue::Object(object),
-                (None, Some(datatype)) => PropertyValue::Typed(datatype),
-                (None, None) => PropertyValue::Text,
-            },
-            text: String::new(),
-            nested_node: false,
-            attributes: std::mem::take(&mut attrs.properties),
-        });
+        let value = match (object, datatype) {
+            (Some(object), _) => PropertyValue::Object(object),
+            (None, Some(datatype)) => PropertyValue::Typed(datatype),
+            (None, None) => PropertyValue::Text,
+        };
+        self.properties.open(
+            head.identity,
+            head.predicate,
+            head.context,
+            value,
+            std::mem::take(&mut attrs.properties),
+        );
         self.push_frame(Frame::Property);
         Ok(())
     }

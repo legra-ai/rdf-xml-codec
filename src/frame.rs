@@ -85,9 +85,13 @@ pub(crate) enum PropertyValue {
 
 /// An open property element. Its subject is the enclosing node's, read from
 /// the node frame below it instead of being copied.
+///
+/// Entries are reused: closing one takes its predicate, value, text,
+/// attributes and identity out in place, leaving `predicate` `None`, `value`
+/// [`PropertyValue::Text`] and `text` empty until it is reopened.
 pub(crate) struct Property {
     pub(crate) identity: StatementIdentity,
-    pub(crate) predicate: Iri<String>,
+    pub(crate) predicate: Option<Iri<String>>,
     pub(crate) context: Context,
     pub(crate) value: PropertyValue,
     // bounded: capped by the configured literal byte budget.
@@ -95,6 +99,48 @@ pub(crate) struct Property {
     pub(crate) nested_node: bool,
     // bounded: the attributes of one start tag, capped by the per-event input budget.
     pub(crate) attributes: BTreeMap<Iri<String>, String>,
+}
+
+impl Property {
+    pub(crate) fn new(
+        identity: StatementIdentity,
+        predicate: Iri<String>,
+        context: Context,
+        value: PropertyValue,
+        attributes: BTreeMap<Iri<String>, String>,
+    ) -> Self {
+        Self {
+            identity,
+            predicate: Some(predicate),
+            context,
+            value,
+            text: String::new(),
+            nested_node: false,
+            attributes,
+        }
+    }
+
+    /// Reopen this closed entry for a new property element. Fields are set
+    /// one at a time, so the entry is not built elsewhere and copied in;
+    /// a text value is already in place.
+    #[inline]
+    pub(crate) fn reopen(
+        &mut self,
+        identity: StatementIdentity,
+        predicate: Iri<String>,
+        context: Context,
+        value: PropertyValue,
+        attributes: BTreeMap<Iri<String>, String>,
+    ) {
+        self.identity = identity;
+        self.predicate = Some(predicate);
+        self.context = context;
+        if !matches!(value, PropertyValue::Text) {
+            self.value = value;
+        }
+        self.nested_node = false;
+        self.attributes = attributes;
+    }
 }
 
 pub(crate) struct TripleTerm {
