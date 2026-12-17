@@ -78,19 +78,43 @@ pub(crate) fn check_text(text: &str) -> Result<&str, Error> {
     // Valid UTF-8 excludes surrogates, so the only characters XML 1.0
     // forbids are ASCII controls other than tab, newline and carriage
     // return, and the noncharacters U+FFFE and U+FFFF (EF BF BE, EF BF BF).
-    // The branch-free control scan lets the compiler check whole vectors.
+    // Eight bytes at a time are screened for any byte below 0x20 or equal
+    // to 0xEF; only a screened word is checked byte by byte.
+    const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
+    const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
+    const SPACES: u64 = u64::from_ne_bytes([0x20; 8]);
+    const LEADS: u64 = u64::from_ne_bytes([0xEF; 8]);
     let bytes = text.as_bytes();
-    let control = bytes.iter().fold(false, |found, &b| {
-        found | ((b < 0x20) & (b != b'\t') & (b != b'\n') & (b != b'\r'))
-    });
-    let noncharacter = || {
-        memchr::memchr_iter(0xEF, bytes)
-            .any(|at| bytes[at + 1] == 0xBF && matches!(bytes[at + 2], 0xBE | 0xBF))
-    };
-    if control || noncharacter() {
-        return Err(Error::Syntax("invalid XML 1.0 character"));
+    let mut words = bytes.chunks_exact(8);
+    let mut at = 0;
+    for word in words.by_ref() {
+        let value = u64::from_ne_bytes(word.try_into().expect("eight bytes"));
+        let below_space = value.wrapping_sub(SPACES) & !value & HIGHS;
+        let lead = value ^ LEADS;
+        let leads = lead.wrapping_sub(ONES) & !lead & HIGHS;
+        if below_space | leads != 0 {
+            check_characters(bytes, at, at + 8)?;
+        }
+        at += 8;
     }
+    check_characters(bytes, at, bytes.len())?;
     Ok(text)
+}
+
+/// Checks the characters starting in `bytes[from..to]`.
+fn check_characters(bytes: &[u8], from: usize, to: usize) -> Result<(), Error> {
+    for at in from..to {
+        let invalid = match bytes[at] {
+            b'\t' | b'\n' | b'\r' => false,
+            byte if byte < 0x20 => true,
+            0xEF => bytes[at + 1] == 0xBF && matches!(bytes[at + 2], 0xBE | 0xBF),
+            _ => false,
+        };
+        if invalid {
+            return Err(Error::Syntax("invalid XML 1.0 character"));
+        }
+    }
+    Ok(())
 }
 
 /// Resolved `rdf:ID` values seen so far, which must be unique per document.

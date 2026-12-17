@@ -76,12 +76,19 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
                 Ok(None) => {}
                 Err(error) => return Err(self.fail(error)),
             }
-            self.reading = true;
-            let progress = self.read_event().await;
-            self.reading = false;
-            match progress {
-                Ok(Progress::Complete) => self.state = State::Complete,
-                Ok(Progress::Reading) => {}
+            // Events already in the input window are handled without
+            // awaiting; only a refill suspends.
+            match self.handle_buffered_event() {
+                Ok(Some(Progress::Complete)) => self.state = State::Complete,
+                Ok(Some(Progress::Reading)) => {}
+                Ok(None) => {
+                    self.reading = true;
+                    let filled = self.source.fill().await;
+                    self.reading = false;
+                    if let Err(error) = filled {
+                        return Err(self.fail(error));
+                    }
+                }
                 Err(error) => return Err(self.fail(error)),
             }
         }
@@ -92,9 +99,12 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         error
     }
 
-    async fn read_event(&mut self) -> Result<Progress, Error> {
+    /// Handles the next event if the input window holds it.
+    fn handle_buffered_event(&mut self) -> Result<Option<Progress>, Error> {
         let skip = Whitespace::skipped_when(self.document.ignores_whitespace());
-        let event = self.source.next_event(skip).await?;
-        self.document.handle(event)
+        match self.source.next_event(skip)? {
+            Some(event) => self.document.handle(event).map(Some),
+            None => Ok(None),
+        }
     }
 }

@@ -113,3 +113,35 @@ async fn skipped_whitespace_still_counts_against_the_event_budget() {
         Err(Error::EventLimit { limit: 64 })
     ));
 }
+
+#[tokio::test]
+async fn refuses_controls_and_noncharacters_anywhere_in_text() {
+    let document = |text: &str| {
+        format!(
+            "<r:RDF xmlns:r=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:e=\"urn:e:\">\
+             <r:Description r:about=\"urn:s\"><e:p>{text}</e:p></r:Description></r:RDF>"
+        )
+    };
+    for text in ["ok\t\r\nok", "ééééééééé\u{FFFD}\u{EFFF}"] {
+        let accepted = document(text);
+        read_all(accepted.as_bytes(), &config(accepted.len()))
+            .await
+            .unwrap();
+    }
+    for text in [
+        "\u{1}",
+        "seven b\u{1}",
+        "abcdefgh\u{FFFE}",
+        "abcdefg\u{FFFF}xyz",
+        "\u{1f}",
+    ] {
+        let refused = document(text);
+        assert!(
+            matches!(
+                read_all(refused.as_bytes(), &config(refused.len())).await,
+                Err(Error::Syntax(_))
+            ),
+            "{text:?}"
+        );
+    }
+}

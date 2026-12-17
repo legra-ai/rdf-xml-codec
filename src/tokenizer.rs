@@ -101,32 +101,43 @@ impl<R> Tokenizer<R> {
     }
 }
 
-impl<R: AsyncRead + Unpin> Tokenizer<R> {
+impl<R> Tokenizer<R> {
     /// The next XML event, borrowed from the input window until the next
-    /// call. Skipped whitespace-only text still counts as its own event
-    /// against the event budget.
-    pub(crate) async fn next_event(&mut self, whitespace: Whitespace) -> Result<Event<'_>, Error> {
+    /// call, or `None` when the window ends before it: [`Self::fill`] then
+    /// reads more input. Skipped whitespace-only text still counts as its
+    /// own event against the event budget.
+    pub(crate) fn next_event(
+        &mut self,
+        whitespace: Whitespace,
+    ) -> Result<Option<Event<'_>>, Error> {
         self.input.consume(std::mem::take(&mut self.lent));
         match self.step {
             Step::Begin => {
-                let skipped = self.skip_byte_order_mark().await;
-                self.budgeted(skipped)?;
+                let window = self.input.window();
+                if window.len() < BYTE_ORDER_MARK.len() && !self.input.exhausted() {
+                    return self.budgeted(Ok(None));
+                }
+                if window.starts_with(BYTE_ORDER_MARK) {
+                    self.input.consume(BYTE_ORDER_MARK.len());
+                }
                 self.step = Step::Scan;
             }
             Step::CloseEmpty => {
                 self.step = Step::ClosedEmpty;
-                return Ok(Event::End(BytesEnd::new(self.open.innermost())));
+                return Ok(Some(Event::End(BytesEnd::new(self.open.innermost()))));
             }
             Step::ClosedEmpty => {
                 self.open.pop();
                 self.step = Step::Scan;
             }
             Step::Scan => {}
-            Step::Done => return Ok(Event::Eof),
+            Step::Done => return Ok(Some(Event::Eof)),
         }
         let (token, len) = loop {
-            let scanned = self.scan().await;
-            let (token, len) = self.budgeted(scanned)?;
+            let scanned = self.scan();
+            let Some((token, len)) = self.budgeted(scanned)? else {
+                return Ok(None);
+            };
             if len > self.max_event_bytes {
                 return Err(self.event_limit());
             }
@@ -141,34 +152,20 @@ impl<R: AsyncRead + Unpin> Tokenizer<R> {
         };
         self.lent = len;
         let text = &self.input.window()[..len];
-        Self::event(&mut self.open, &mut self.step, token, text).map_err(Error::Xml)
+        Self::event(&mut self.open, &mut self.step, token, text)
+            .map(Some)
+            .map_err(Error::Xml)
     }
 
-    async fn skip_byte_order_mark(&mut self) -> Result<(), Error> {
-        while self.input.window().len() < BYTE_ORDER_MARK.len() && !self.input.exhausted() {
-            self.input.fill().await?;
-        }
-        if self.input.window().starts_with(BYTE_ORDER_MARK) {
-            self.input.consume(BYTE_ORDER_MARK.len());
-        }
-        Ok(())
-    }
-
-    /// Scans until the window holds a complete event, reading more input
-    /// only while the event fits its budget.
-    async fn scan(&mut self) -> Result<(Token, usize), Error> {
-        loop {
-            match self
-                .scanner
-                .scan(self.input.window().as_bytes(), self.input.exhausted())
-            {
-                Ok(Scan::Event(token, len)) => return Ok((token, len)),
-                Ok(Scan::Incomplete) if self.input.window().len() > self.max_event_bytes => {
-                    return Err(self.event_limit());
-                }
-                Ok(Scan::Incomplete) => self.input.fill().await?,
-                Err(error) => return Err(Error::Xml(error)),
-            }
+    /// Scans the window for a complete event; `None` when it needs more
+    /// input and the event still fits its budget.
+    fn scan(&mut self) -> Result<Option<(Token, usize)>, Error> {
+        let window = self.input.window();
+        match self.scanner.scan(window.as_bytes(), self.input.exhausted()) {
+            Ok(Scan::Event(token, len)) => Ok(Some((token, len))),
+            Ok(Scan::Incomplete) if window.len() > self.max_event_bytes => Err(self.event_limit()),
+            Ok(Scan::Incomplete) => Ok(None),
+            Err(error) => Err(Error::Xml(error)),
         }
     }
 
@@ -176,6 +173,14 @@ impl<R: AsyncRead + Unpin> Tokenizer<R> {
         Error::EventLimit {
             limit: self.max_event_bytes,
         }
+    }
+}
+
+impl<R: AsyncRead + Unpin> Tokenizer<R> {
+    /// Reads more input after the window.
+    pub(crate) async fn fill(&mut self) -> Result<(), Error> {
+        let filled = self.input.fill().await;
+        self.budgeted(filled)
     }
 }
 
