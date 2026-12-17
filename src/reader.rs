@@ -1,17 +1,14 @@
 //! The pull reader: one XML event read per scheduled-triple shortfall.
 
-use quick_xml::Reader;
 use rdf_structural_model::Triple;
 use tokio::io::AsyncRead;
 
 use crate::document::{Document, Progress};
-use crate::event_input::EventInput;
+use crate::tokenizer::Tokenizer;
 use crate::{Config, Error};
 
-/// The source may read ahead by at most one buffer of this size.
-const READ_AHEAD_BYTES: usize = 8192;
-
-type Source<R> = Reader<EventInput<R>>;
+/// The source may read ahead by at most one read of this size.
+const READ_AHEAD_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum State {
@@ -25,23 +22,19 @@ enum State {
 /// The input budget includes all XML bytes. The tokenizer and decoded literal
 /// each have separate budgets, defaulting to 128 KiB and 1 MiB respectively.
 /// The element stack is bounded by the configured depth, defaulting to 64.
-/// The source may read ahead by one 8 KiB buffer. The reader reads the next
+/// The source may read ahead by one 4 KiB read. The reader reads the next
 /// XML event only when the caller pulls and no completed triple is pending,
 /// so a caller that stops pulling stops reading.
 ///
 /// After an error the reader yields [`Error::Failed`].
 ///
-/// Cancellation: dropping a pending [`RdfXmlReader::next_triple`] future while
-/// it awaits input can discard bytes the XML tokenizer already consumed, and
-/// the tokenizer cannot resume a partially read event. The reader records
-/// every read in flight; the next call after a dropped read returns
-/// [`Error::Interrupted`] instead of continuing from a damaged position, and
-/// later calls return [`Error::Failed`]. Dropping a call that returned, or
+/// Cancellation: the reader does not resume a read whose
+/// [`RdfXmlReader::next_triple`] future was dropped while it awaited input.
+/// It records every read in flight; the next call after a dropped read
+/// returns [`Error::Interrupted`], and later calls return [`Error::Failed`]. Dropping a call that returned, or
 /// that only yielded an already scheduled triple, loses nothing.
 pub struct RdfXmlReader<R> {
-    source: Source<R>,
-    // bounded: the bytes of one XML event, capped by the per-event input budget.
-    buffer: Vec<u8>,
+    source: Tokenizer<R>,
     document: Document,
     state: State,
     /// Set while a call awaits the next XML event; still set on entry only
@@ -51,13 +44,14 @@ pub struct RdfXmlReader<R> {
 
 impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     pub fn new(source: R, config: Config) -> Self {
-        let limit = config.max_bytes.get() as u64;
-        let mut source = Reader::from_reader(EventInput::new(source, READ_AHEAD_BYTES, limit));
-        source.config_mut().expand_empty_elements = true;
-        source.config_mut().check_comments = true;
+        let source = Tokenizer::new(
+            source,
+            READ_AHEAD_BYTES,
+            config.max_bytes.get(),
+            config.max_event_bytes,
+        );
         Self {
             source,
-            buffer: Vec::new(),
             document: Document::new(config),
             state: State::Reading,
             reading: false,
@@ -99,25 +93,7 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     }
 
     async fn read_event(&mut self) -> Result<Progress, Error> {
-        let limit = self.document.config.max_bytes.get();
-        let max_event_bytes = self.document.config.max_event_bytes;
-        self.buffer.clear();
-        self.source.get_mut().begin(max_event_bytes);
-        let event = self.source.read_event_into_async(&mut self.buffer).await;
-        if self.source.buffer_position() > limit as u64
-            || self.source.get_ref().over_document_budget()
-        {
-            return Err(Error::InputLimit { limit });
-        }
-        if self.source.get_ref().exceeded() {
-            return Err(Error::EventLimit {
-                limit: max_event_bytes,
-            });
-        }
-        let event = event.map_err(|error| match error {
-            quick_xml::Error::Io(error) => Error::Io(error),
-            error => Error::Xml(error),
-        })?;
+        let event = self.source.next_event().await?;
         self.document.handle(event)
     }
 }

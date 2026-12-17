@@ -113,9 +113,9 @@ async fn a_caller_that_stops_pulling_stops_reads_beyond_one_input_buffer() {
         config(xml.len()),
     );
     assert!(reader.next_triple().await.unwrap().is_some());
-    assert_eq!(read_bytes.get(), 8192);
+    assert_eq!(read_bytes.get(), 4096);
     tokio::task::yield_now().await;
-    assert_eq!(read_bytes.get(), 8192);
+    assert_eq!(read_bytes.get(), 4096);
 }
 
 #[tokio::test]

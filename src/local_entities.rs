@@ -117,6 +117,14 @@ impl LocalEntities {
     /// Normalize `attr`, borrowing its value from the event when
     /// normalization leaves it unchanged.
     pub(crate) fn normalize_value<'e>(&self, attr: Attribute<'e>) -> Result<Cow<'e, str>, Error> {
+        // Only references and whitespace other than spaces normalize.
+        if !attr
+            .value
+            .bytes()
+            .any(|byte| matches!(byte, b'&' | b'\t' | b'\n' | b'\r'))
+        {
+            return Ok(attr.value);
+        }
         let normalized = self.normalize(&attr)?;
         let unchanged = matches!(
             (&normalized, &attr.value),

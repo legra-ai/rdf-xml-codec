@@ -4,7 +4,7 @@ Streaming Rust reader and writer for a subset of RDF/XML.
 
 `RdfXmlReader` pulls shared `rdf-structural-model` triples from a Tokio
 `AsyncRead`, one per `next_triple().await`. It reads the next XML event only
-when the caller pulls and no completed triple is pending, with at most 8 KiB
+when the caller pulls and no completed triple is pending, with at most 4 KiB
 of input read-ahead, and requires a document byte budget. Separate configurable XML event and
 decoded literal limits default to 128 KiB and 1 MiB. The configurable XML
 element depth limit defaults to 64. The reader supports UTF-8 XML 1.0
@@ -68,18 +68,26 @@ It recognizes those attributes even without an explicit version declaration,
 as exercised by the pinned RDF 1.2 tests. The reader accepts Unicode XML local names. Unsupported constructs return an error. Use a distinct blank-node scope for each document. If parsing fails,
 triples already pulled remain with the caller, and the reader then yields
 `Error::Failed`. Use a transactional consumer for atomic ingestion.
-Dropping a pending `next_triple` future while it awaits input can discard
-bytes the XML tokenizer already consumed, and a partially read XML event
-cannot be resumed. The next call then returns `Error::Interrupted` instead of
-continuing silently, and later calls return `Error::Failed`.
-The first writer emits one bounded RDF/XML description per triple. It awaits
-the Tokio sink before accepting another triple and writes a valid empty
+The reader does not resume a read whose pending `next_triple` future was
+dropped while it awaited input. The next call then returns
+`Error::Interrupted` instead of continuing silently, and later calls return
+`Error::Failed`.
+The writer streams: it holds at most one open node element and one bounded
+fragment, and awaits the Tokio sink before accepting another triple.
+Consecutive triples about one subject share a node element, which is a typed
+node element when the subject's first triple is its `rdf:type`. Plain
+`xsd:string` literals become property attributes while the node's start tag
+is still open, once per predicate and up to 16 per node; other objects become
+property elements. Only consecutive triples are grouped, so output size
+depends on input order but memory does not. The writer writes a valid empty
 document on finish. It encodes scoped blank identifiers without a document
 map and reports unsupported RDF terms or predicate names before emitting the
-fragment. Namespace prefixes, QName expansion, and predicate abbreviation use
-[`iri-namespace`](https://crates.io/crates/iri-namespace) prefix maps; a
-predicate without an XML element name is a typed `WriteError::UnwritablePredicate`. Cancellation or an I/O error stops the writer because the sink may
-already contain partial XML.
+fragment. Element and attribute names come from
+[`iri-namespace`](https://crates.io/crates/iri-namespace) QName splits, with
+each node's namespace declared on its element; a predicate without an XML
+element name is a typed `WriteError::UnwritablePredicate`. Cancellation or
+an I/O error stops the writer because the sink may already contain partial
+XML.
 
 `Writer::new` produces RDF 1.1 output. `Writer::new_rdf12` emits RDF 1.2
 and ITS version declarations and writes directional literals with

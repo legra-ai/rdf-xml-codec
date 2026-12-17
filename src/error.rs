@@ -33,7 +33,7 @@ pub enum Error {
     Name(#[from] iri_namespace::ExpansionError),
     #[error("invalid RDF/XML: {0}")]
     Syntax(&'static str),
-    #[error("a pending read was cancelled after consuming input; the reader cannot resume")]
+    #[error("a pending read was cancelled; the reader does not resume")]
     Interrupted,
     #[error("the reader already failed and yields no further triples")]
     Failed,

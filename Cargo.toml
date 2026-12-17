@@ -17,7 +17,8 @@ iri-rfc3987 = "0.3.22"
 iri-namespace = "0.2.27"
 rdf-structural-model = "0.7.32"
 rdf-reasoning = "2.23.11"
-quick-xml = { version = "0.42.0", features = ["async-tokio"] }
+quick-xml = "0.42.0"
+memchr = "2.8.0"
 tokio = { version = "1", features = ["io-util"] }
 
 [dev-dependencies]

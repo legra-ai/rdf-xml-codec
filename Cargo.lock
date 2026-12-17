@@ -1218,6 +1218,7 @@ dependencies = [
  "futures",
  "iri-namespace",
  "iri-rfc3987",
+ "memchr",
  "oxiri",
  "oxixml-model",
  "oxixml-rdfxml",
