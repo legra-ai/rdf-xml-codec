@@ -61,10 +61,15 @@ impl Document {
                         self.config.max_literal_bytes,
                     );
                 }
-                self.output.statement(
-                    Triple::new(self.enclosing_subject(), predicate, object),
-                    identity,
-                );
+                let subject = self.enclosing_subject();
+                if !identity.is_some()
+                    && let Some(slot) = self.output.vacant_ready()
+                {
+                    *slot = Some(Triple::new(subject, predicate, object));
+                } else {
+                    self.output
+                        .statement(Triple::new(subject, predicate, object), identity);
+                }
             }
             _ => {}
         }

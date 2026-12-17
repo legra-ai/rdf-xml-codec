@@ -147,6 +147,12 @@ impl Output {
         }
     }
 
+    /// The empty ready slot, when a plain triple scheduled now may wait
+    /// there; the caller builds the triple in place.
+    pub(crate) fn vacant_ready(&mut self) -> Option<&mut Option<Triple>> {
+        (self.ready.is_none() && self.pending.is_empty()).then_some(&mut self.ready)
+    }
+
     pub(crate) fn statement(&mut self, triple: Triple, identity: StatementIdentity) {
         if !identity.is_some() {
             return self.triple(triple);
