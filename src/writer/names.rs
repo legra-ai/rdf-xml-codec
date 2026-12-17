@@ -1,7 +1,7 @@
 //! Element and attribute names of the writer's RDF/XML vocabulary.
 
 use iri_namespace::{
-    Abbreviation, NameSyntax, PrefixLabel, PrefixMap, PrefixSyntax, QNameSplit, RedeclarationPolicy,
+    LocalGrammar, NameSyntax, PrefixLabel, PrefixMap, PrefixSyntax, QNameSplit, RedeclarationPolicy,
 };
 use iri_rfc3987::Iri;
 
@@ -10,34 +10,25 @@ use crate::attributes::reserved_rdf_name;
 use crate::{ITS, RDF, Syntax, XML};
 
 const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
-/// The prefix declared on a property element whose namespace has no
-/// document-level declaration.
-const PROPERTY_PREFIX: &str = "p";
 
-/// How a predicate is written as a property element name.
-pub(super) enum PropertyName<'a> {
-    /// A QName whose prefix is declared on the document element.
-    Declared(String),
-    /// A QName that needs its own `xmlns:p` declaration.
+/// How the writer names an IRI as an XML element or attribute.
+#[derive(Clone, Copy)]
+pub(super) enum XmlQName<'a> {
+    /// `prefix:local` under a prefix declared on the document element.
+    Declared {
+        prefix: &'static str,
+        local: &'a str,
+    },
+    /// A namespace the writer binds itself, and the local name in it.
     Split(QNameSplit<'a>),
 }
 
-impl PropertyName<'_> {
-    /// The element QName.
-    pub(super) fn qname(&self) -> String {
+impl<'a> XmlQName<'a> {
+    /// The namespace the writer must bind, if the name needs one.
+    pub(super) fn split(self) -> Option<QNameSplit<'a>> {
         match self {
-            Self::Declared(qname) => qname.clone(),
-            Self::Split(split) => format!("{PROPERTY_PREFIX}:{}", split.local()),
-        }
-    }
-
-    /// The fresh, escaped `xmlns:p` declaration attribute.
-    pub(super) fn declaration(&self) -> Option<String> {
-        match self {
-            Self::Declared(_) => None,
-            Self::Split(split) => {
-                Some(PrefixSyntax::RdfXml.format_declaration(PROPERTY_PREFIX, split.namespace()))
-            }
+            Self::Declared { .. } => None,
+            Self::Split(split) => Some(split),
         }
     }
 }
@@ -45,7 +36,6 @@ impl PropertyName<'_> {
 /// The namespaces declared on the document element and the QNames the
 /// writer derives from them.
 pub(super) struct Names {
-    prefixes: PrefixMap,
     syntax: Syntax,
     pub(super) about: String,
     pub(super) resource: String,
@@ -77,69 +67,79 @@ impl Names {
             declarations.push(' ');
             declarations.push_str(&PrefixSyntax::RdfXml.format_declaration(label, namespace));
         }
-        let mut names = Self {
-            prefixes,
-            syntax: if rdf12 { Syntax::Rdf12 } else { Syntax::Rdf11 },
-            about: String::new(),
-            resource: String::new(),
-            node_id: String::new(),
-            datatype: String::new(),
-            parse_type: String::new(),
-            its_dir: String::new(),
-            description: String::new(),
-            end: String::new(),
-            start: String::new(),
+        let declared = |iri: String| {
+            let abbreviation = prefixes.abbreviate_str(&iri, NameSyntax::RdfXml);
+            assert!(
+                abbreviation.is_prefixed(),
+                "writer vocabulary IRIs have declared QNames"
+            );
+            abbreviation.render(NameSyntax::RdfXml)
         };
-        names.about = names.declared(&format!("{RDF}about"));
-        names.resource = names.declared(&format!("{RDF}resource"));
-        names.node_id = names.declared(&format!("{RDF}nodeID"));
-        names.datatype = names.declared(&format!("{RDF}datatype"));
-        names.parse_type = names.declared(&format!("{RDF}parseType"));
-        names.description = names.declared(&format!("{RDF}Description"));
-        let root = names.declared(&format!("{RDF}RDF"));
-        names.end = format!("</{root}>\n");
-        names.start = if rdf12 {
-            names.its_dir = names.declared(&format!("{ITS}dir"));
-            let version = names.declared(&format!("{RDF}version"));
-            let its_version = names.declared(&format!("{ITS}version"));
-            format!("<{root}{declarations} {version}=\"1.2\" {its_version}=\"2.0\">\n")
+        let root = declared(format!("{RDF}RDF"));
+        let (its_dir, start) = if rdf12 {
+            let version = declared(format!("{RDF}version"));
+            let its_version = declared(format!("{ITS}version"));
+            (
+                declared(format!("{ITS}dir")),
+                format!("<{root}{declarations} {version}=\"1.2\" {its_version}=\"2.0\">\n"),
+            )
         } else {
-            format!("<{root}{declarations}>\n")
+            (String::new(), format!("<{root}{declarations}>\n"))
         };
-        names
-    }
-
-    /// The QName of an IRI in a namespace declared by the writer itself.
-    fn declared(&self, iri: &str) -> String {
-        let abbreviation = self.prefixes.abbreviate_str(iri, NameSyntax::RdfXml);
-        assert!(
-            abbreviation.is_prefixed(),
-            "writer vocabulary IRIs have declared QNames"
-        );
-        abbreviation.render(NameSyntax::RdfXml)
+        Self {
+            syntax: if rdf12 { Syntax::Rdf12 } else { Syntax::Rdf11 },
+            about: declared(format!("{RDF}about")),
+            resource: declared(format!("{RDF}resource")),
+            node_id: declared(format!("{RDF}nodeID")),
+            datatype: declared(format!("{RDF}datatype")),
+            parse_type: declared(format!("{RDF}parseType")),
+            description: declared(format!("{RDF}Description")),
+            its_dir,
+            end: format!("</{root}>\n"),
+            start,
+        }
     }
 
     /// The property element name of `predicate`.
-    pub(super) fn property<'a>(&self, predicate: &'a str) -> Result<PropertyName<'a>, WriteError> {
+    pub(super) fn property<'a>(&self, predicate: &'a str) -> Result<XmlQName<'a>, WriteError> {
         if let Some(local) = predicate.strip_prefix(RDF)
             && (matches!(local, "li" | "Description") || reserved_rdf_name(local, self.syntax))
         {
             return Err(WriteError::Unsupported("reserved RDF predicate name"));
         }
-        let abbreviation = self.prefixes.abbreviate_str(predicate, NameSyntax::RdfXml);
-        if let Abbreviation::Prefixed { .. } = abbreviation {
-            return Ok(PropertyName::Declared(
-                abbreviation.render(NameSyntax::RdfXml),
-            ));
+        self.qname(predicate)
+            .ok_or_else(|| WriteError::UnwritablePredicate {
+                predicate: predicate.to_owned(),
+            })
+    }
+
+    /// The name of `iri` under a declared prefix, or split for the writer
+    /// to bind; `None` when no XML name expands to it.
+    pub(super) fn qname<'a>(&self, iri: &'a str) -> Option<XmlQName<'a>> {
+        let declared = [
+            ("rdf", Some(RDF)),
+            ("its", (self.syntax == Syntax::Rdf12).then_some(ITS)),
+        ];
+        for (prefix, namespace) in declared {
+            if let Some(local) = namespace.and_then(|namespace| iri.strip_prefix(namespace))
+                && LocalGrammar::NcName.validate(local).is_ok()
+            {
+                return Some(XmlQName::Declared { prefix, local });
+            }
         }
-        QNameSplit::of(predicate)
+        QNameSplit::of(iri)
             .filter(|split| {
                 let namespace = split.namespace();
                 namespace != XML && namespace != XMLNS && Iri::parse(namespace).is_ok()
             })
-            .map(PropertyName::Split)
-            .ok_or_else(|| WriteError::UnwritablePredicate {
-                predicate: predicate.to_owned(),
-            })
+            .map(XmlQName::Split)
+    }
+
+    /// The name of a type written as a typed node element: only types the
+    /// writer binds itself, so no RDF syntax name is ever produced.
+    pub(super) fn node_type<'a>(&self, iri: &'a str) -> Option<QNameSplit<'a>> {
+        self.qname(iri)?
+            .split()
+            .filter(|split| split.namespace() != RDF && split.namespace() != ITS)
     }
 }

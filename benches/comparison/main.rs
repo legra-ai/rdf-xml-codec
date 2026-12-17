@@ -15,6 +15,7 @@
 //! * `BENCH_RESULTS=<path>` writes the TSV the competitor watch judges.
 //! * `BENCH_SUBJECT=<index>` repeats one subject (see [`Subject::ALL`]) for
 //!   a profiler and skips everything else.
+//! * `BENCH_REPEATS=<count>` sets how often `BENCH_SUBJECT` repeats (default 50).
 
 mod corpus;
 mod measure;

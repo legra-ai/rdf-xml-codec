@@ -1,0 +1,220 @@
+//! The bounded output of one `write` call and its XML escaping.
+
+use rdf_structural_model::BlankNodeId;
+
+use super::WriteError;
+
+/// How a byte is treated when escaping XML character data.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ByteClass {
+    /// Copied as is.
+    Plain,
+    /// Escaped in text and attribute values.
+    Markup,
+    /// Escaped only in attribute values, where XML would normalize it.
+    Space,
+    /// A control character XML 1.0 cannot carry.
+    Forbidden,
+    /// The lead byte of U+FFFE or U+FFFF, which XML 1.0 cannot carry.
+    NonCharacterLead,
+}
+
+/// The class of every byte, so an unescaped run is found with one lookup
+/// per byte and copied in one step.
+const BYTE_CLASSES: [ByteClass; 256] = {
+    let mut classes = [ByteClass::Plain; 256];
+    let mut byte = 0;
+    while byte < 0x20 {
+        classes[byte] = ByteClass::Forbidden;
+        byte += 1;
+    }
+    classes[b'\t' as usize] = ByteClass::Space;
+    classes[b'\n' as usize] = ByteClass::Space;
+    classes[b'\r' as usize] = ByteClass::Markup;
+    classes[b'<' as usize] = ByteClass::Markup;
+    classes[b'>' as usize] = ByteClass::Markup;
+    classes[b'&' as usize] = ByteClass::Markup;
+    classes[b'"' as usize] = ByteClass::Space;
+    classes[0xEF] = ByteClass::NonCharacterLead;
+    classes
+};
+
+/// Where escaped text goes: element content or a quoted attribute value.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Escape {
+    Text,
+    Attribute,
+}
+
+impl Escape {
+    /// The replacement of `byte` of class `class`, or `None` to copy it.
+    fn replacement(self, byte: u8, class: ByteClass) -> Option<&'static str> {
+        match (class, byte, self) {
+            (ByteClass::Markup, b'<', _) => Some("&lt;"),
+            (ByteClass::Markup, b'>', _) => Some("&gt;"),
+            (ByteClass::Markup, b'&', _) => Some("&amp;"),
+            (ByteClass::Markup, _, _) => Some("&#xD;"),
+            (ByteClass::Space, b'"', Self::Attribute) => Some("&quot;"),
+            (ByteClass::Space, b'\n', Self::Attribute) => Some("&#xA;"),
+            (ByteClass::Space, b'\t', Self::Attribute) => Some("&#x9;"),
+            _ => None,
+        }
+    }
+}
+
+/// One call's XML, refused beyond the configured fragment limit.
+pub(super) struct Fragment {
+    // bounded: one call's XML, refused beyond `limit`.
+    bytes: Vec<u8>,
+    limit: usize,
+    /// Leading bytes that do not count against the limit: the end tag of
+    /// the previous node, no larger than the start tag that was admitted.
+    exempt: usize,
+}
+
+impl Fragment {
+    pub(super) const fn new(limit: usize) -> Self {
+        Self {
+            bytes: Vec::new(),
+            limit,
+            exempt: 0,
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.bytes.clear();
+        self.exempt = 0;
+    }
+
+    /// Writes `text` outside the limit; only before any limited bytes.
+    pub(super) fn put_exempt(&mut self, text: &str) {
+        debug_assert_eq!(
+            self.bytes.len(),
+            self.exempt,
+            "exempt bytes lead the fragment"
+        );
+        self.bytes.extend_from_slice(text.as_bytes());
+        self.exempt = self.bytes.len();
+    }
+
+    pub(super) fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Refuses `additional` bytes that would exceed the limit.
+    pub(super) fn ensure(&self, additional: usize) -> Result<(), WriteError> {
+        if additional > self.limit - (self.bytes.len() - self.exempt) {
+            return Err(WriteError::FragmentLimit { limit: self.limit });
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(super) fn put(&mut self, text: &str) -> Result<(), WriteError> {
+        self.put_bytes(text.as_bytes())
+    }
+
+    #[inline]
+    fn put_bytes(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        self.ensure(bytes.len())?;
+        let required = self.bytes.len() + bytes.len();
+        if required > self.bytes.capacity() {
+            self.grow(required);
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    /// Grows to at least `required`, doubling but never beyond the limit.
+    #[cold]
+    fn grow(&mut self, required: usize) {
+        let ceiling = self.limit + self.exempt;
+        let target = required.max(self.bytes.capacity().saturating_mul(2).min(ceiling));
+        self.bytes.reserve_exact(target - self.bytes.len());
+    }
+
+    /// ` name="value"` with the value escaped.
+    pub(super) fn attribute(&mut self, name: &str, value: &str) -> Result<(), WriteError> {
+        self.put(" ")?;
+        self.put(name)?;
+        self.put("=\"")?;
+        self.escape(value, Escape::Attribute)?;
+        self.put("\"")
+    }
+
+    /// ` name:local="value"` with the value escaped.
+    pub(super) fn prefixed_attribute(
+        &mut self,
+        prefix: &str,
+        local: &str,
+        value: &str,
+    ) -> Result<(), WriteError> {
+        self.put(" ")?;
+        self.put(prefix)?;
+        self.put(":")?;
+        self.put(local)?;
+        self.put("=\"")?;
+        self.escape(value, Escape::Attribute)?;
+        self.put("\"")
+    }
+
+    /// ` name="b<scope>_<label>"`, a document-wide blank identifier.
+    pub(super) fn blank(&mut self, name: &str, blank: &BlankNodeId) -> Result<(), WriteError> {
+        self.put(" ")?;
+        self.put(name)?;
+        self.put("=\"b")?;
+        self.hex(blank.scope().as_str())?;
+        self.put("_")?;
+        self.hex(blank.label())?;
+        self.put("\"")
+    }
+
+    fn hex(&mut self, text: &str) -> Result<(), WriteError> {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        self.ensure(text.len() * 2)?;
+        self.bytes.reserve(text.len() * 2);
+        for byte in text.bytes() {
+            self.bytes.push(DIGITS[usize::from(byte >> 4)]);
+            self.bytes.push(DIGITS[usize::from(byte & 15)]);
+        }
+        Ok(())
+    }
+
+    /// Writes `text` escaped for `escape`, copying each run that needs no
+    /// escaping in one step.
+    pub(super) fn escape(&mut self, text: &str, escape: Escape) -> Result<(), WriteError> {
+        let bytes = text.as_bytes();
+        let mut run = 0;
+        let mut index = 0;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            let class = BYTE_CLASSES[usize::from(byte)];
+            if class == ByteClass::Plain {
+                index += 1;
+                continue;
+            }
+            let replacement = match class {
+                ByteClass::Forbidden => {
+                    return Err(WriteError::Unsupported("invalid XML 1.0 character"));
+                }
+                ByteClass::NonCharacterLead => {
+                    // U+FFFE and U+FFFF encode as EF BF BE and EF BF BF.
+                    if bytes.get(index + 1) == Some(&0xBF)
+                        && matches!(bytes.get(index + 2), Some(0xBE | 0xBF))
+                    {
+                        return Err(WriteError::Unsupported("invalid XML 1.0 character"));
+                    }
+                    None
+                }
+                _ => escape.replacement(byte, class),
+            };
+            if let Some(replacement) = replacement {
+                self.put_bytes(&bytes[run..index])?;
+                self.put(replacement)?;
+                run = index + 1;
+            }
+            index += 1;
+        }
+        self.put_bytes(&bytes[run..])
+    }
+}
