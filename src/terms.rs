@@ -85,10 +85,10 @@ pub(crate) fn check_text(text: &str) -> Result<&str, Error> {
     const SPACES: u64 = u64::from_ne_bytes([0x20; 8]);
     const LEADS: u64 = u64::from_ne_bytes([0xEF; 8]);
     let bytes = text.as_bytes();
-    let mut words = bytes.chunks_exact(8);
+    let (words, _) = bytes.as_chunks::<8>();
     let mut at = 0;
-    for word in words.by_ref() {
-        let value = u64::from_ne_bytes(word.try_into().expect("eight bytes"));
+    for word in words {
+        let value = u64::from_ne_bytes(*word);
         let below_space = value.wrapping_sub(SPACES) & !value & HIGHS;
         let lead = value ^ LEADS;
         let leads = lead.wrapping_sub(ONES) & !lead & HIGHS;
