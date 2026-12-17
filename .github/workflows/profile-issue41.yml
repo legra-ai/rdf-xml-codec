@@ -1,0 +1,52 @@
+name: Profile issue 41 (temporary)
+
+on:
+  push:
+    branches: [perf/issue41]
+    paths: ['.github/workflows/profile-issue41.yml', 'src/**']
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.99.1
+          rustflags: -D warnings
+      - name: Install perf
+        run: |
+          lscpu | grep -E 'Model name|Flags' | cut -c1-400
+          sudo apt-get update -qq || exit 1
+          sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" || exit 1
+          sudo sysctl kernel.perf_event_paranoid=-1 || exit 1
+          sudo sysctl kernel.kptr_restrict=0 || exit 1
+      - name: Profile
+        env:
+          CARGO_PROFILE_BENCH_DEBUG: line-tables-only
+        run: |
+          model=$(lscpu | grep 'Model name' | sed 's/.*: *//')
+          echo "=== cpu $model"
+          bin=$(cargo bench --locked --bench comparison --no-run 2>&1 | grep -oE '\([^ )]*comparison-[0-9a-f]+\)' | tr -d '()')
+          [[ -n "$bin" ]] || { echo 'no benchmark binary' >&2; exit 1; }
+          "$bin" --bench | grep -E '^read +(rdf-xml-codec|rio_xml) ' || exit 1
+          BENCH_SUBJECT=0 BENCH_REPEATS=40 perf record -q -F 4000 -o s0.data "$bin" --bench >/dev/null 2>&1 || exit 1
+          echo "=== self"
+          perf report -i s0.data --no-children --stdio --sort dso,symbol 2>/dev/null | grep '%' | head -45 | cut -c1-170
+          perf report -i s0.data --no-children --stdio --sort symbol 2>/dev/null | grep '%' | grep -E 'rdf_xml_codec' | head -6 | sed 's/^.*\[\.\] //' | sed 's/ *$//' > hot.txt
+          while IFS= read -r name; do
+            echo "=== annotate $name"
+            perf annotate -i s0.data --stdio -s "$name" > ann.txt 2>&1
+            grep -E '^ +[0-9]+\.[0-9]+ +:' ann.txt | sort -rn | head -12 | cut -c1-150
+            for address in $(grep -E '^ +[0-9]+\.[0-9]+ +:' ann.txt | sort -rn | head -3 | awk '{print $3}'); do
+              echo "--- around $address"
+              grep -B10 -A3 " $address" ann.txt | cut -c1-150
+            done
+          done < hot.txt
