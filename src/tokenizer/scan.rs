@@ -155,7 +155,8 @@ impl Scanner {
                 }
                 None => Self::unclosed(*parser, window, last),
             },
-            Pending::End(parser) => match parser.feed(&window[from..]) {
+            // As in the XML parser itself, an end tag ends at its first `>`.
+            Pending::End(parser) => match memchr::memchr(b'>', &window[from..]) {
                 Some(at) => Ok(Scan::Event(Token::End, from + at + 1)),
                 None => Self::unclosed(*parser, window, last),
             },
