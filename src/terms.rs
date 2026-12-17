@@ -82,7 +82,7 @@ pub(crate) fn checked_content<'t>(
     normalized: impl FnOnce() -> Cow<'t, str>,
 ) -> Result<Cow<'t, str>, Error> {
     let bytes = raw.as_bytes();
-    if !has_control_or(bytes, 0xEF) {
+    if !has_control_or(bytes, [0xEF]) {
         return Ok(Cow::Borrowed(raw));
     }
     check_characters(bytes, 0, bytes.len())?;
@@ -94,28 +94,30 @@ pub(crate) fn check_text(text: &str) -> Result<&str, Error> {
     // forbids are ASCII controls other than tab, newline and carriage
     // return, and the noncharacters U+FFFE and U+FFFF (EF BF BE, EF BF BF).
     let bytes = text.as_bytes();
-    if has_control_or(bytes, 0xEF) {
+    if has_control_or(bytes, [0xEF]) {
         check_characters(bytes, 0, bytes.len())?;
     }
     Ok(text)
 }
 
-/// Whether `bytes` holds a byte below 0x20 or equal to `byte`, screened
-/// eight bytes at a time. Tab, newline and carriage return count as
-/// controls.
-pub(crate) fn has_control_or(bytes: &[u8], byte: u8) -> bool {
+/// Whether `bytes` holds a byte below 0x20 or equal to one of `wanted`,
+/// screened eight bytes at a time. Tab, newline and carriage return count
+/// as controls.
+pub(crate) fn has_control_or<const N: usize>(bytes: &[u8], wanted: [u8; N]) -> bool {
     const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
     const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
     const SPACES: u64 = u64::from_ne_bytes([0x20; 8]);
-    let wanted = u64::from_ne_bytes([byte; 8]);
     let (words, rest) = bytes.as_chunks::<8>();
     let mut hits = 0;
     for word in words {
         let value = u64::from_ne_bytes(*word);
-        let equal = value ^ wanted;
-        hits |= (value.wrapping_sub(SPACES) & !value) | (equal.wrapping_sub(ONES) & !equal);
+        hits |= value.wrapping_sub(SPACES) & !value;
+        for byte in wanted {
+            let equal = value ^ u64::from_ne_bytes([byte; 8]);
+            hits |= equal.wrapping_sub(ONES) & !equal;
+        }
     }
-    hits & HIGHS != 0 || rest.iter().any(|&b| b < 0x20 || b == byte)
+    hits & HIGHS != 0 || rest.iter().any(|b| *b < 0x20 || wanted.contains(b))
 }
 
 /// Checks the characters starting in `bytes[from..to]`.

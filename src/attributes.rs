@@ -8,7 +8,6 @@ use quick_xml::events::BytesStart;
 
 use crate::local_entities::LocalEntities;
 use crate::scopes::{AttributeName, NamespaceScopes};
-use crate::terms::check_text;
 use crate::{Error, ITS, RDF, Syntax};
 
 mod lexer;
@@ -56,7 +55,6 @@ impl<'e> Attributes<'e> {
             }
             let key = attr.key;
             let value = entities.normalize_value(attr)?;
-            check_text(&value)?;
             let destination = match scopes.rdf_attribute(key)? {
                 AttributeName::XmlBase => &mut self.base,
                 AttributeName::XmlLang => &mut self.language,

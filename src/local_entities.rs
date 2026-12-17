@@ -116,9 +116,11 @@ impl LocalEntities {
     /// event budget, before any value is expanded.
     /// Normalize `attr`, borrowing its value from the event when
     /// normalization leaves it unchanged.
+    /// The checked, normalized value of `attr`, borrowed when it holds
+    /// nothing to normalize or check: one screen finds controls, references
+    /// and the lead byte of the noncharacters together.
     pub(crate) fn normalize_value<'e>(&self, attr: Attribute<'e>) -> Result<Cow<'e, str>, Error> {
-        // Only references and whitespace other than spaces normalize.
-        if !has_control_or(attr.value.as_bytes(), b'&') {
+        if !has_control_or(attr.value.as_bytes(), [b'&', 0xEF]) {
             return Ok(attr.value);
         }
         let normalized = self.normalize(&attr)?;
@@ -128,9 +130,12 @@ impl LocalEntities {
         );
         if unchanged {
             drop(normalized);
+            check_text(&attr.value)?;
             return Ok(attr.value);
         }
-        Ok(Cow::Owned(normalized.into_owned()))
+        let normalized = normalized.into_owned();
+        check_text(&normalized)?;
+        Ok(Cow::Owned(normalized))
     }
 
     pub(crate) fn check_start(&self, element: &BytesStart<'_>, limit: usize) -> Result<(), Error> {
