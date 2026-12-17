@@ -25,7 +25,7 @@ jobs:
         run: |
           lscpu | grep -E 'Model name|Flags' | cut -c1-400
           sudo apt-get update -qq || exit 1
-          sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" || exit 1
+          sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" libc6-dbg || exit 1
           sudo sysctl kernel.perf_event_paranoid=-1 || exit 1
           sudo sysctl kernel.kptr_restrict=0 || exit 1
       - name: Profile
@@ -41,6 +41,14 @@ jobs:
           echo "=== self"
           perf report -i s0.data --no-children --stdio --sort dso,symbol 2>/dev/null | grep '%' | head -45 | cut -c1-170
           perf report -i s0.data --no-children --stdio --sort symbol 2>/dev/null | grep '%' | grep -E 'rdf_xml_codec' | head -6 | sed 's/^.*\[\.\] //' | sed 's/ *$//' > hot.txt
+          BENCH_SUBJECT=0 BENCH_REPEATS=10 perf record -q -F 2000 --call-graph dwarf,8192 -o dw.data "$bin" --bench >/dev/null 2>&1 || exit 1
+          echo "=== libc self"
+          perf report -i dw.data --no-children --stdio --dsos libc.so.6 --sort symbol -g none 2>/dev/null | grep '%' | head -8 | cut -c1-150
+          top=$(perf report -i dw.data --no-children --stdio --dsos libc.so.6 --sort symbol -g none 2>/dev/null | grep '%' | head -1 | sed 's/^.*\[\.\] //' | sed 's/ *$//')
+          echo "=== callers of $top"
+          perf report -i dw.data --no-children --stdio --dsos libc.so.6 --symbols "$top" -G --percent-limit 0.3 2>/dev/null | grep -E -- '--[0-9.]+%--|[0-9.]+%' | head -60 | cut -c1-200
+          echo "=== annotate $top"
+          perf annotate -i dw.data --stdio -s "$top" 2>/dev/null | grep -E '^ +[0-9]+\.[0-9]+ +:' | sort -rn | head -8 | cut -c1-150
           while IFS= read -r name; do
             echo "=== annotate $name"
             perf annotate -i s0.data --stdio -s "$name" > ann.txt 2>&1
