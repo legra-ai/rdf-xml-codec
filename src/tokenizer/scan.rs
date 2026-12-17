@@ -150,7 +150,7 @@ impl Scanner {
                     let len = from + at + 1;
                     let empty = window[..len].ends_with(b"/>");
                     let content = &window[1..len - if empty { 2 } else { 1 }];
-                    let name_len = quick_xml::utils::name_len(content);
+                    let name_len = Self::name_len(content);
                     Ok(Scan::Event(Token::Start { name_len, empty }, len))
                 }
                 None => Self::unclosed(*parser, window, last),
@@ -167,6 +167,36 @@ impl Scanner {
             Pending::Comment => Self::delimited(window, last, from, &COMMENT),
             Pending::CData => Self::delimited(window, last, from, &CDATA),
             Pending::DocType => Self::doctype(window, last),
+        }
+    }
+
+    /// The length of the element name that starts `content`: the bytes
+    /// before its first whitespace, found eight bytes at a time. Names hold
+    /// no byte below `!`, so the first such byte ends the name when it is
+    /// whitespace; any other control is left to the XML parser's own rule.
+    fn name_len(content: &[u8]) -> usize {
+        const LOWS: u64 = u64::from_le_bytes([0x21; 8]);
+        const HIGHS: u64 = u64::from_le_bytes([0x80; 8]);
+        let (words, _) = content.as_chunks::<8>();
+        let mut low = None;
+        for (index, word) in words.iter().enumerate() {
+            let value = u64::from_le_bytes(*word);
+            let hits = value.wrapping_sub(LOWS) & !value & HIGHS;
+            if hits != 0 {
+                low = Some(index * 8 + hits.trailing_zeros() as usize / 8);
+                break;
+            }
+        }
+        let low = low.unwrap_or_else(|| {
+            let from = words.len() * 8;
+            content[from..]
+                .iter()
+                .position(|&byte| byte < 0x21)
+                .map_or(content.len(), |at| from + at)
+        });
+        match content.get(low) {
+            Some(b' ' | b'\t' | b'\n' | b'\r') | None => low,
+            Some(_) => quick_xml::utils::name_len(content),
         }
     }
 
