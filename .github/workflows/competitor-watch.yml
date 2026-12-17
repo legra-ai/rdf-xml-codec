@@ -1,0 +1,79 @@
+name: Competitor watch
+
+# Weekly check that this crate stays faster and/or leaner than every
+# competitor crate in the comparison benchmark. A loss opens (or updates)
+# an issue and fails the run.
+
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      metric:
+        description: 'Loss rule: both (faster AND smaller), speed, or memory'
+        required: false
+        default: both
+        type: choice
+        options: [both, speed, memory]
+
+concurrency:
+  group: competitor-watch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  BENCH: comparison
+  COMPETITORS: oxrdfxml oxixml-rdfxml rio_xml sophia_xml rdf-reader-rdfxml
+  METRIC: ${{ inputs.metric || 'both' }}
+  RUNS: '3'
+  ISSUE_TITLE: 'Competitor watch: a competitor beats this crate'
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.99.1
+          rustflags: -D warnings
+      - name: Show competitor versions
+        run: |
+          for crate in $COMPETITORS; do
+            cargo tree --locked -e dev -i "$crate" --depth 0 || { printf 'competitor %s missing\n' "$crate" >&2; exit 1; }
+          done
+      - name: Build benchmark
+        run: cargo bench --locked --bench "$BENCH" --no-run || exit 1
+      - name: Run benchmark
+        run: |
+          mkdir -p "$RUNNER_TEMP/results" || exit 1
+          for run in $(seq 1 "$RUNS"); do
+            BENCH_RESULTS="$RUNNER_TEMP/results/run-$run.tsv" \
+              cargo bench --locked --bench "$BENCH" || { printf 'benchmark run %s failed\n' "$run" >&2; exit 1; }
+          done
+      - name: Judge
+        id: judge
+        run: |
+          status=0
+          python3 scripts/competitor_watch.py "$RUNNER_TEMP"/results/run-*.tsv \
+            --metric "$METRIC" --report "$RUNNER_TEMP/report.md" || status=$?
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY" || true  # report missing only when status is 2
+          echo "status=$status" >> "$GITHUB_OUTPUT" || exit 1
+          if (( status > 1 )); then exit "$status"; fi
+      - name: Report loss
+        if: steps.judge.outputs.status == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '\nRun: %s\n' "$RUN_URL" >> "$RUNNER_TEMP/report.md" || exit 1
+          existing=$(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number --jq '.[0].number') || exit 1
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" --body-file "$RUNNER_TEMP/report.md" || exit 1
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/report.md" || exit 1
+          fi
+          exit 1
