@@ -1,5 +1,6 @@
 //! IRI, blank node, and XML character helpers shared by the reader.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use iri_namespace::LocalGrammar;
@@ -72,6 +73,20 @@ pub(crate) fn resolve(text: &str, base: &Iri<String>) -> Result<Iri<String>, Err
 pub(crate) fn xml_whitespace(text: &str) -> bool {
     text.bytes()
         .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+}
+
+/// Character data checked as [`check_text`] does, borrowed unchanged when
+/// it holds no control byte and so no carriage return to normalize.
+pub(crate) fn checked_content<'t>(
+    raw: &'t str,
+    normalized: impl FnOnce() -> Cow<'t, str>,
+) -> Result<Cow<'t, str>, Error> {
+    let bytes = raw.as_bytes();
+    if !has_control_or(bytes, 0xEF) {
+        return Ok(Cow::Borrowed(raw));
+    }
+    check_characters(bytes, 0, bytes.len())?;
+    Ok(normalized())
 }
 
 pub(crate) fn check_text(text: &str) -> Result<&str, Error> {
