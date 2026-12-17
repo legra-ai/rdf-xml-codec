@@ -13,13 +13,14 @@ use crate::{Error, RDF};
 
 mod property;
 
-/// The expanded name of a start element and its classified attributes.
-pub(super) struct Element<'e> {
+/// The expanded name of a start element and its classified attributes,
+/// which stay in the start handler's frame instead of moving with the name.
+pub(super) struct Element<'a, 'e> {
     name: Iri<String>,
-    attributes: Attributes<'e>,
+    attributes: &'a mut Attributes<'e>,
 }
 
-impl Element<'_> {
+impl Element<'_, '_> {
     fn rdf_name(&self) -> Option<&str> {
         self.name.as_str().strip_prefix(RDF)
     }
@@ -32,14 +33,16 @@ impl Document {
                 limit: self.config.max_depth,
             });
         }
+        let name = self.scopes.element_iri(element.name())?;
+        let mut attributes = Attributes::parse(
+            &mut self.scopes,
+            element,
+            self.config.syntax,
+            &self.entities,
+        )?;
         let element = Element {
-            name: self.scopes.element_iri(element.name())?,
-            attributes: Attributes::parse(
-                &mut self.scopes,
-                element,
-                self.config.syntax,
-                &self.entities,
-            )?,
+            name,
+            attributes: &mut attributes,
         };
         if self.frames.is_empty() && self.root_found {
             return Err(Error::Syntax("expected exactly one document element"));
@@ -53,7 +56,7 @@ impl Document {
             ));
         }
         match self.frames.last() {
-            None if element.rdf_name() == Some("RDF") => self.start_root(&element.attributes),
+            None if element.rdf_name() == Some("RDF") => self.start_root(element.attributes),
             None
             | Some(
                 Frame::Root(_) | Frame::Property | Frame::Collection(_) | Frame::TripleTerm(_),
@@ -121,10 +124,10 @@ impl Document {
         })
     }
 
-    fn start_node(&mut self, element: Element<'_>) -> Result<(), Error> {
+    fn start_node(&mut self, element: Element<'_, '_>) -> Result<(), Error> {
         let inherited = self.inherited_context()?;
-        let context = self.languages.derive(inherited, &element.attributes)?;
-        let attrs = &element.attributes;
+        let context = self.languages.derive(inherited, element.attributes)?;
+        let attrs = &*element.attributes;
         if attrs.resource.is_some() || attrs.datatype.is_some() || attrs.parse_type.is_some() {
             return Err(Error::Unsupported("node property attributes"));
         }
@@ -144,7 +147,7 @@ impl Document {
         }
         if !element.attributes.properties.is_empty() {
             self.output.attributes(
-                element.attributes.properties,
+                std::mem::take(&mut element.attributes.properties),
                 subject.clone(),
                 context.clone(),
                 self.config.max_literal_bytes,
