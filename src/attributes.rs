@@ -11,6 +11,10 @@ use crate::scopes::{AttributeName, NamespaceScopes};
 use crate::terms::check_text;
 use crate::{Error, ITS, RDF, Syntax};
 
+mod lexer;
+
+use lexer::AttributeLexer;
+
 /// The RDF/XML syntax attributes and property attributes of one element.
 #[derive(Default)]
 pub(crate) struct Attributes<'e> {
@@ -43,10 +47,8 @@ impl<'e> Attributes<'e> {
         // duplicate checks below also refuse repeated written names. Only
         // ignored `xml` names need the tokenizer's own check.
         let mut ignored_names = false;
-        let mut attributes = element.attributes();
-        attributes.with_checks(false);
-        for attr in attributes {
-            let attr = attr.map_err(|_| Error::Syntax("invalid attribute"))?;
+        for attr in AttributeLexer::new(element.attributes_raw()) {
+            let attr = attr?;
             if attr.key.as_namespace_binding().is_some() {
                 continue;
             }

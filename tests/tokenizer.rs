@@ -145,3 +145,33 @@ async fn refuses_controls_and_noncharacters_anywhere_in_text() {
         );
     }
 }
+
+#[tokio::test]
+async fn splits_attributes_with_spacing_and_refuses_malformed_ones() {
+    let node = |attributes: &str| {
+        format!(
+            "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+             xmlns:e=\"urn:e#\"><rdf:Description {attributes}/></rdf:RDF>"
+        )
+    };
+    let spaced = node("rdf:about\n=\t'urn:s' e:p = \"a>b\" e:q='\"'");
+    let triples = read_all(spaced.as_bytes(), &config(spaced.len()))
+        .await
+        .unwrap();
+    assert_eq!(triples.len(), 2, "{triples:?}");
+    for attributes in [
+        "rdf:about",
+        "rdf:about='urn:s",
+        "rdf:about=urn:s",
+        "rdf:about 'urn:s'",
+        "rdf:about=",
+        "rdf:about='urn:s' e:p",
+    ] {
+        let document = node(attributes);
+        let result = read_all(document.as_bytes(), &config(document.len())).await;
+        assert!(
+            matches!(result, Err(Error::Xml(_) | Error::Syntax(_))),
+            "{attributes}: {result:?}"
+        );
+    }
+}
