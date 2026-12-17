@@ -20,7 +20,10 @@ struct Head {
 }
 
 impl Document {
-    pub(in crate::document) fn start_property(&mut self, element: Element) -> Result<(), Error> {
+    pub(in crate::document) fn start_property(
+        &mut self,
+        element: Element<'_>,
+    ) -> Result<(), Error> {
         let rdf_name = element.rdf_name();
         let attrs = &element.attributes;
         if attrs.about.is_some() {
@@ -35,10 +38,11 @@ impl Document {
         let Some(Frame::Node(node)) = self.frames.last_mut() else {
             unreachable!("property elements start inside a node");
         };
-        let context = node.context.clone().apply(attrs)?;
+        let context = node.context.clone();
         let subject = node.subject.clone();
         let Element { name, attributes } = element;
         let attrs = &attributes;
+        let context = self.languages.derive(context, attrs)?;
         let predicate = if is_member {
             // Every list item consumes document bytes. The input
             // budget bounds the number of increments by usize::MAX.
@@ -148,7 +152,7 @@ impl Document {
         Ok(())
     }
 
-    fn start_plain_property(&mut self, attrs: Attributes, head: Head) -> Result<(), Error> {
+    fn start_plain_property(&mut self, attrs: Attributes<'_>, head: Head) -> Result<(), Error> {
         let object = match (attrs.resource.as_deref(), attrs.node_id.as_deref()) {
             (Some(reference), None) => Some(Term::Iri(resolve(reference, head.context.base())?)),
             (None, Some(id)) => Some(Term::BlankNode(blank(&self.config, id)?)),
@@ -170,7 +174,7 @@ impl Document {
         if object.is_some() && datatype.is_some() {
             return Err(Error::Syntax("literal datatype on resource property"));
         }
-        self.push_frame(Frame::Property(Box::new(Property {
+        self.properties.push(Property {
             identity: head.identity,
             subject: head.subject,
             predicate: head.predicate,
@@ -180,7 +184,8 @@ impl Document {
             text: String::new(),
             nested_node: false,
             attributes: attrs.properties,
-        })));
+        });
+        self.push_frame(Frame::Property);
         Ok(())
     }
 }

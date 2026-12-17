@@ -9,7 +9,9 @@ use rdf_structural_model::{Literal, Term, Triple};
 use crate::datatype::LastDatatype;
 use crate::emission::Output;
 use crate::frame::Frame;
+use crate::language_contexts::LanguageContexts;
 use crate::local_entities::LocalEntities;
+use crate::property_stack::PropertyStack;
 use crate::scopes::NamespaceScopes;
 use crate::terms::{IdRegistry, check_text, xml_whitespace};
 use crate::vocabulary::Vocabulary;
@@ -36,6 +38,8 @@ pub(crate) struct Document {
     output: Output,
     rdf: Vocabulary,
     datatypes: LastDatatype,
+    properties: PropertyStack,
+    languages: LanguageContexts,
 }
 
 impl Document {
@@ -55,6 +59,8 @@ impl Document {
             output: Output::default(),
             rdf: Vocabulary::new(),
             datatypes: LastDatatype::default(),
+            properties: PropertyStack::new(),
+            languages: LanguageContexts::default(),
         }
     }
 
@@ -97,13 +103,13 @@ impl Document {
             }
             Event::CData(value) => {
                 check_text(value.as_ref())?;
-                if !matches!(self.frames.last(), Some(Frame::Property(_))) {
+                if !matches!(self.frames.last(), Some(Frame::Property)) {
                     return Err(Error::Syntax("CDATA outside a property"));
                 }
                 self.push_text(&value.xml10_content())?;
             }
             Event::GeneralRef(value) => {
-                if !matches!(self.frames.last(), Some(Frame::Property(_))) {
+                if !matches!(self.frames.last(), Some(Frame::Property)) {
                     return Err(Error::Syntax("entity reference outside a property"));
                 }
                 match value.resolve_char_ref()? {
@@ -194,7 +200,8 @@ impl Document {
 
     /// Whether character data accumulates into a property literal.
     fn collects_text(&self) -> bool {
-        matches!(self.frames.last(), Some(Frame::Property(p)) if !p.nested_node)
+        matches!(self.frames.last(), Some(Frame::Property))
+            && self.properties.last().is_some_and(|p| !p.nested_node)
     }
 
     fn append(&mut self, text: &str) -> Result<(), Error> {
@@ -206,14 +213,15 @@ impl Document {
     fn push_text(&mut self, text: &str) -> Result<(), Error> {
         let limit = self.config.max_literal_bytes;
         match self.frames.last_mut() {
-            Some(Frame::Property(p)) if p.nested_node => {
+            Some(Frame::Property) if self.properties.innermost().nested_node => {
                 if xml_whitespace(text) {
                     Ok(())
                 } else {
                     Err(Error::Syntax("text around nested resource"))
                 }
             }
-            Some(Frame::Property(p)) => {
+            Some(Frame::Property) => {
+                let p = self.properties.innermost();
                 if text.len() > limit - p.text.len() {
                     return Err(Error::LiteralLimit { limit });
                 }

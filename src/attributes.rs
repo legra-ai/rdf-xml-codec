@@ -1,5 +1,6 @@
 //! Classification of RDF/XML attributes.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use iri_rfc3987::Iri;
@@ -12,28 +13,28 @@ use crate::{Error, ITS, RDF, Syntax};
 
 /// The RDF/XML syntax attributes and property attributes of one element.
 #[derive(Default)]
-pub(crate) struct Attributes {
-    pub(crate) base: Option<String>,
-    pub(crate) language: Option<String>,
-    pub(crate) rdf_version: Option<String>,
-    pub(crate) direction: Option<String>,
-    pub(crate) its_version: Option<String>,
-    pub(crate) about: Option<String>,
-    pub(crate) node_id: Option<String>,
-    pub(crate) id: Option<String>,
-    pub(crate) annotation: Option<String>,
-    pub(crate) annotation_node_id: Option<String>,
-    pub(crate) resource: Option<String>,
-    pub(crate) datatype: Option<String>,
-    pub(crate) parse_type: Option<String>,
+pub(crate) struct Attributes<'e> {
+    pub(crate) base: Option<Cow<'e, str>>,
+    pub(crate) language: Option<Cow<'e, str>>,
+    pub(crate) rdf_version: Option<Cow<'e, str>>,
+    pub(crate) direction: Option<Cow<'e, str>>,
+    pub(crate) its_version: Option<Cow<'e, str>>,
+    pub(crate) about: Option<Cow<'e, str>>,
+    pub(crate) node_id: Option<Cow<'e, str>>,
+    pub(crate) id: Option<Cow<'e, str>>,
+    pub(crate) annotation: Option<Cow<'e, str>>,
+    pub(crate) annotation_node_id: Option<Cow<'e, str>>,
+    pub(crate) resource: Option<Cow<'e, str>>,
+    pub(crate) datatype: Option<Cow<'e, str>>,
+    pub(crate) parse_type: Option<Cow<'e, str>>,
     // bounded: the attributes of one start tag, capped by the per-event input budget.
     pub(crate) properties: BTreeMap<Iri<String>, String>,
 }
 
-impl Attributes {
+impl<'e> Attributes<'e> {
     pub(crate) fn parse(
         scopes: &mut NamespaceScopes,
-        element: &BytesStart<'_>,
+        element: &'e BytesStart<'_>,
         syntax: Syntax,
         entities: &LocalEntities,
     ) -> Result<Self, Error> {
@@ -43,9 +44,10 @@ impl Attributes {
             if attr.key.as_namespace_binding().is_some() {
                 continue;
             }
-            let value = entities.normalize(&attr)?;
+            let key = attr.key;
+            let value = entities.normalize_value(attr)?;
             check_text(&value)?;
-            let destination = match scopes.rdf_attribute(attr.key)? {
+            let destination = match scopes.rdf_attribute(key)? {
                 AttributeName::XmlBase => &mut result.base,
                 AttributeName::XmlLang => &mut result.language,
                 AttributeName::XmlReserved => continue,
@@ -95,7 +97,7 @@ impl Attributes {
                     }
                 }
             };
-            if destination.replace(value.into_owned()).is_some() {
+            if destination.replace(value).is_some() {
                 return Err(Error::Syntax("duplicate expanded attribute name"));
             }
         }
@@ -103,9 +105,18 @@ impl Attributes {
     }
 }
 
-impl Attributes {
+impl Attributes<'_> {
     /// Whether the element sets any inherited base, language, direction, or
     /// version state.
+    /// The `xml:lang` value when it is the only context change.
+    pub(crate) fn language_only(&self) -> Option<&str> {
+        let others = self.base.is_some()
+            || self.rdf_version.is_some()
+            || self.direction.is_some()
+            || self.its_version.is_some();
+        self.language.as_deref().filter(|_| !others)
+    }
+
     pub(crate) const fn changes_context(&self) -> bool {
         self.base.is_some()
             || self.language.is_some()

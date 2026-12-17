@@ -14,12 +14,12 @@ use crate::{Error, RDF};
 mod property;
 
 /// The expanded name of a start element and its classified attributes.
-pub(super) struct Element {
+pub(super) struct Element<'e> {
     name: Iri<String>,
-    attributes: Attributes,
+    attributes: Attributes<'e>,
 }
 
-impl Element {
+impl Element<'_> {
     fn rdf_name(&self) -> Option<&str> {
         self.name.as_str().strip_prefix(RDF)
     }
@@ -56,7 +56,7 @@ impl Document {
             None if element.rdf_name() == Some("RDF") => self.start_root(&element.attributes),
             None
             | Some(
-                Frame::Root(_) | Frame::Property(_) | Frame::Collection(_) | Frame::TripleTerm(_),
+                Frame::Root(_) | Frame::Property | Frame::Collection(_) | Frame::TripleTerm(_),
             ) => self.start_node(element),
             Some(Frame::XmlLiteral(_)) => {
                 unreachable!("XML literal events are handled separately")
@@ -87,7 +87,8 @@ impl Document {
             Some(Frame::Root(context)) => Ok(context.clone()),
             Some(Frame::Collection(collection)) => Ok(collection.context.clone()),
             Some(Frame::TripleTerm(term)) => Ok(term.context.clone()),
-            Some(Frame::Property(property)) => {
+            Some(Frame::Property) => {
+                let property = self.properties.innermost();
                 if property.object.is_some() || property.datatype.is_some() {
                     return Err(Error::Syntax(
                         "multiple objects or datatype on nested property",
@@ -120,9 +121,9 @@ impl Document {
         })
     }
 
-    fn start_node(&mut self, element: Element) -> Result<(), Error> {
+    fn start_node(&mut self, element: Element<'_>) -> Result<(), Error> {
         let inherited = self.inherited_context()?;
-        let context = inherited.apply(&element.attributes)?;
+        let context = self.languages.derive(inherited, &element.attributes)?;
         let attrs = &element.attributes;
         if attrs.resource.is_some() || attrs.datatype.is_some() || attrs.parse_type.is_some() {
             return Err(Error::Unsupported("node property attributes"));
@@ -148,7 +149,8 @@ impl Document {
             self.config.max_literal_bytes,
         );
         match self.frames.last_mut() {
-            Some(Frame::Property(property)) => {
+            Some(Frame::Property) => {
+                let property = self.properties.innermost();
                 property.nested_node = true;
                 property.object = Some(subject_term(&subject));
             }

@@ -21,7 +21,8 @@ impl Document {
                 let link = collection.link(Term::Iri(self.rdf.nil.clone()), &self.rdf.rest);
                 self.output.statement(link, collection.identity);
             }
-            Some(Frame::Property(p)) => {
+            Some(Frame::Property) => {
+                let p = self.properties.pop();
                 let object = match (p.object, p.datatype) {
                     (Some(object), _) if p.text.is_empty() => object,
                     (Some(_), _) => return Err(Error::Syntax("text in resource property")),

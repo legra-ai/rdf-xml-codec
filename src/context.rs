@@ -69,6 +69,11 @@ impl Context {
         Literal::try_new(value, metadata).map_err(|_| Error::Syntax("invalid literal facets"))
     }
 
+    /// Whether both contexts are the same shared state.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Derive the context of an element from its inherited context.
     pub(crate) fn apply(self, attributes: &Attributes) -> Result<Self, Error> {
         if !attributes.changes_context() {
@@ -116,7 +121,7 @@ impl State {
                 None
             } else {
                 Some(
-                    LanguageTag::try_new(language.clone())
+                    LanguageTag::try_new(language.to_string())
                         .map_err(|_| Error::Syntax("invalid language tag"))?,
                 )
             };

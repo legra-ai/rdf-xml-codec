@@ -11,7 +11,9 @@ use crate::xml_literal;
 pub(crate) enum Frame {
     Root(Context),
     Node(Box<Node>),
-    Property(Box<Property>),
+    /// An open property element; its state is the innermost entry of the
+    /// document's property stack.
+    Property,
     Collection(Box<Collection>),
     XmlLiteral(Box<XmlLiteral>),
     TripleTerm(Box<TripleTerm>),
