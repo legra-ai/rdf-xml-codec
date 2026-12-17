@@ -4,7 +4,7 @@ mod end;
 mod start;
 
 use quick_xml::events::Event;
-use rdf_structural_model::{Literal, Term, Triple};
+use rdf_structural_model::{Literal, Subject, Term, Triple};
 
 use crate::datatype::LastDatatype;
 use crate::emission::Output;
@@ -196,6 +196,15 @@ impl Document {
     fn push_frame(&mut self, frame: Frame) {
         self.frames.reserve_exact(1);
         self.frames.push(frame);
+    }
+
+    /// The subject of the innermost open node element, which encloses every
+    /// property element.
+    fn enclosing_subject(&self) -> Subject {
+        match self.frames.last() {
+            Some(Frame::Node(node)) => node.subject.clone(),
+            _ => unreachable!("a property element is enclosed by a node element"),
+        }
     }
 
     /// Whether character data accumulates into a property literal.

@@ -5,10 +5,10 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{BaseDirection, LanguageTag, Literal, LiteralFacets, LiteralMetadata};
 
+use crate::Error;
 use crate::attributes::Attributes;
 use crate::terms::{fragment_free, resolve};
 use crate::vocabulary::Vocabulary;
-use crate::{Config, Error};
 
 /// The inherited state of one element, shared by every element that does
 /// not change it: cloning a context never copies its base or language.
@@ -25,15 +25,16 @@ struct State {
 }
 
 impl Context {
-    /// The context outside every element: the configured base only.
-    pub(crate) fn document(config: &Config) -> Result<Self, Error> {
-        Ok(Self(Arc::new(State {
-            base: Arc::new(fragment_free(&config.base)?),
+    /// The context outside every element: the document base only, given
+    /// without its fragment.
+    pub(crate) fn document(base: Arc<Iri<String>>) -> Self {
+        Self(Arc::new(State {
+            base,
             language: None,
             rdf12: false,
             triple_terms: false,
             direction: None,
-        })))
+        }))
     }
 
     pub(crate) fn base(&self) -> &Iri<String> {

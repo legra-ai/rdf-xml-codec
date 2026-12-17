@@ -10,13 +10,10 @@ use crate::{RDF, RDF_FIRST, RDF_NIL, RDF_REST, RDF_TYPE};
 
 /// Parsed RDF vocabulary terms, cloned into triples instead of re-parsed.
 ///
-/// Only the terms of ordinary node, property, list and literal syntax are
-/// held; reification, annotation, XML literal and directional terms occur
+/// Only the terms of ordinary node, property and literal syntax are held;
+/// list, reification, annotation, XML literal and directional terms occur
 /// rarely and are built on use, keeping the reader's resident state small.
 pub(crate) struct Vocabulary {
-    pub(crate) first: Iri<String>,
-    pub(crate) rest: Iri<String>,
-    pub(crate) nil: Iri<String>,
     pub(crate) type_: Iri<String>,
     pub(crate) string: Iri<String>,
     pub(crate) lang_string: Iri<String>,
@@ -25,9 +22,6 @@ pub(crate) struct Vocabulary {
 impl Vocabulary {
     pub(crate) fn new() -> Self {
         Self {
-            first: Iri::known(RDF_FIRST),
-            rest: Iri::known(RDF_REST),
-            nil: Iri::known(RDF_NIL),
             type_: Iri::known(RDF_TYPE),
             string: Iri::known(XSD_STRING),
             lang_string: Iri::known(RDF_LANG_STRING),
@@ -36,6 +30,18 @@ impl Vocabulary {
 
     fn rdf(local: &str) -> Iri<String> {
         Iri::known(&format!("{RDF}{local}"))
+    }
+
+    pub(crate) fn first(&self) -> Iri<String> {
+        Iri::known(RDF_FIRST)
+    }
+
+    pub(crate) fn rest(&self) -> Iri<String> {
+        Iri::known(RDF_REST)
+    }
+
+    pub(crate) fn nil(&self) -> Iri<String> {
+        Iri::known(RDF_NIL)
     }
 
     pub(crate) fn xml_literal(&self) -> Iri<String> {

@@ -73,13 +73,21 @@ impl StatementIdentity {
     }
 }
 
+/// What a property element's content becomes: its text as a plain or typed
+/// literal, or a resource given by an attribute or a nested node.
+pub(crate) enum PropertyValue {
+    Text,
+    Typed(Iri<String>),
+    Object(Term),
+}
+
+/// An open property element. Its subject is the enclosing node's, read from
+/// the node frame below it instead of being copied.
 pub(crate) struct Property {
     pub(crate) identity: StatementIdentity,
-    pub(crate) subject: Subject,
     pub(crate) predicate: Iri<String>,
     pub(crate) context: Context,
-    pub(crate) datatype: Option<Iri<String>>,
-    pub(crate) object: Option<Term>,
+    pub(crate) value: PropertyValue,
     // bounded: capped by the configured literal byte budget.
     pub(crate) text: String,
     pub(crate) nested_node: bool,

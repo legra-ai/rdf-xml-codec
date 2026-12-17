@@ -120,6 +120,10 @@ impl StatementEmission {
 /// Scheduled emissions and the triple-term capture stack.
 #[derive(Default)]
 pub(crate) struct Output {
+    /// The oldest scheduled triple when it is a plain triple scheduled into
+    /// an empty queue, the common case: it waits here without touching the
+    /// heap. Later emissions queue behind it.
+    ready: Option<Triple>,
     // bounded: at most MAX_EMISSIONS_PER_EVENT; drained before the next event.
     pending: VecDeque<Emission>,
     // bounded: one slot per open triple-term property, at most the element depth limit.
@@ -136,7 +140,11 @@ impl Output {
     }
 
     pub(crate) fn triple(&mut self, triple: Triple) {
-        self.schedule(Emission::Triple(triple));
+        if self.ready.is_none() && self.pending.is_empty() {
+            self.ready = Some(triple);
+        } else {
+            self.schedule(Emission::Triple(triple));
+        }
     }
 
     pub(crate) fn statement(&mut self, triple: Triple, identity: StatementIdentity) {
@@ -185,26 +193,33 @@ impl Output {
 
     /// Yield the next scheduled triple that is not captured by a triple term.
     pub(crate) fn next(&mut self, rdf: &Vocabulary) -> Result<Option<Triple>, Error> {
-        while let Some(emission) = self.pending.front_mut() {
-            let triple = match emission {
-                Emission::Triple(_) => match self.pending.pop_front() {
-                    Some(Emission::Triple(triple)) => triple,
-                    _ => unreachable!("the front emission is a triple"),
-                },
-                Emission::Statement(statement) => match statement.next(rdf) {
-                    Some(triple) => triple,
-                    None => {
-                        self.pending.pop_front();
-                        continue;
-                    }
-                },
-                Emission::Attributes(attributes) => match attributes.next(rdf).transpose()? {
-                    Some(triple) => triple,
-                    None => {
-                        self.pending.pop_front();
-                        continue;
-                    }
-                },
+        loop {
+            let triple = if let Some(triple) = self.ready.take() {
+                triple
+            } else {
+                let Some(emission) = self.pending.front_mut() else {
+                    return Ok(None);
+                };
+                match emission {
+                    Emission::Triple(_) => match self.pending.pop_front() {
+                        Some(Emission::Triple(triple)) => triple,
+                        _ => unreachable!("the front emission is a triple"),
+                    },
+                    Emission::Statement(statement) => match statement.next(rdf) {
+                        Some(triple) => triple,
+                        None => {
+                            self.pending.pop_front();
+                            continue;
+                        }
+                    },
+                    Emission::Attributes(attributes) => match attributes.next(rdf).transpose()? {
+                        Some(triple) => triple,
+                        None => {
+                            self.pending.pop_front();
+                            continue;
+                        }
+                    },
+                }
             };
             match self.captures.last_mut() {
                 Some(slot @ None) => *slot = Some(triple),
@@ -217,6 +232,5 @@ impl Output {
                 None => return Ok(Some(triple)),
             }
         }
-        Ok(None)
     }
 }

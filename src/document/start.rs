@@ -7,7 +7,7 @@ use rdf_structural_model::{Subject, Term, Triple};
 use super::Document;
 use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
-use crate::frame::{Frame, Node};
+use crate::frame::{Frame, Node, PropertyValue};
 use crate::terms::{blank, fresh_blank, resolve, subject_term, xml_whitespace};
 use crate::{Error, RDF};
 
@@ -76,7 +76,7 @@ impl Document {
         {
             return Err(Error::Unsupported("RDF root attributes"));
         }
-        let context = Context::document(&self.config)?.apply(attrs)?;
+        let context = Context::document(self.scopes.base()).apply(attrs)?;
         self.push_frame(Frame::Root(context));
         self.root_found = true;
         Ok(())
@@ -89,7 +89,7 @@ impl Document {
             Some(Frame::TripleTerm(term)) => Ok(term.context.clone()),
             Some(Frame::Property) => {
                 let property = self.properties.innermost();
-                if property.object.is_some() || property.datatype.is_some() {
+                if !matches!(property.value, PropertyValue::Text) {
                     return Err(Error::Syntax(
                         "multiple objects or datatype on nested property",
                     ));
@@ -100,7 +100,7 @@ impl Document {
                 property.text.clear();
                 Ok(property.context.clone())
             }
-            _ => Context::document(&self.config),
+            _ => Ok(Context::document(self.scopes.base())),
         }
     }
 
@@ -152,17 +152,17 @@ impl Document {
             Some(Frame::Property) => {
                 let property = self.properties.innermost();
                 property.nested_node = true;
-                property.object = Some(subject_term(&subject));
+                property.value = PropertyValue::Object(subject_term(&subject));
             }
             Some(Frame::Collection(collection)) => {
                 // Only the latest cell survives between items.
                 let cell = fresh_blank(&self.config, &mut self.anonymous_nodes)?;
-                let link = collection.link(Term::BlankNode(cell.clone()), &self.rdf.rest);
+                let link = collection.link(Term::BlankNode(cell.clone()), &self.rdf.rest());
                 self.output
                     .statement(link, std::mem::take(&mut collection.identity));
                 self.output.triple(Triple::new(
                     Subject::BlankNode(cell.clone()),
-                    self.rdf.first.clone(),
+                    self.rdf.first(),
                     subject_term(&subject),
                 ));
                 collection.tail = Some(cell);

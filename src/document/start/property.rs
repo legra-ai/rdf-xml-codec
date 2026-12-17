@@ -7,13 +7,15 @@ use super::Element;
 use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
 use crate::document::Document;
-use crate::frame::{Collection, Frame, Node, Property, StatementIdentity, TripleTerm, XmlLiteral};
+use crate::frame::{
+    Collection, Frame, Node, Property, PropertyValue, StatementIdentity, TripleTerm, XmlLiteral,
+};
 use crate::terms::{blank, fresh_blank, iri, resolve};
 use crate::{Error, RDF, Syntax, xml_literal};
 
-/// A property element's predicate, subject, context, and statement identity.
+/// A property element's predicate, context, and statement identity. Its
+/// subject is the enclosing node's.
 struct Head {
-    subject: Subject,
     predicate: Iri<String>,
     context: Context,
     identity: StatementIdentity,
@@ -39,7 +41,6 @@ impl Document {
             unreachable!("property elements start inside a node");
         };
         let context = node.context.clone();
-        let subject = node.subject.clone();
         let Element { name, attributes } = element;
         let attrs = &attributes;
         let context = self.languages.derive(context, attrs)?;
@@ -53,7 +54,6 @@ impl Document {
         };
         let identity = self.statement_identity(attrs, &context)?;
         let head = Head {
-            subject,
             predicate,
             context,
             identity,
@@ -106,11 +106,11 @@ impl Document {
             }));
         }
         let Head {
-            subject,
             predicate,
             context,
             identity,
         } = head;
+        let subject = self.enclosing_subject();
         if parse_type == "Triple" && context.triple_terms() {
             if identity.is_some() {
                 return Err(Error::Syntax(
@@ -176,11 +176,13 @@ impl Document {
         }
         self.properties.push(Property {
             identity: head.identity,
-            subject: head.subject,
             predicate: head.predicate,
             context: head.context,
-            datatype,
-            object,
+            value: match (object, datatype) {
+                (Some(object), _) => PropertyValue::Object(object),
+                (None, Some(datatype)) => PropertyValue::Typed(datatype),
+                (None, None) => PropertyValue::Text,
+            },
             text: String::new(),
             nested_node: false,
             attributes: attrs.properties,
