@@ -29,14 +29,24 @@ enum State {
 /// XML event only when the caller pulls and no completed triple is pending,
 /// so a caller that stops pulling stops reading.
 ///
-/// After an error the reader yields [`Error::Failed`]. Cancelling a pending
-/// [`RdfXmlReader::next_triple`] future may lose input; drop the reader then.
+/// After an error the reader yields [`Error::Failed`].
+///
+/// Cancellation: dropping a pending [`RdfXmlReader::next_triple`] future while
+/// it awaits input can discard bytes the XML tokenizer already consumed, and
+/// the tokenizer cannot resume a partially read event. The reader records
+/// every read in flight; the next call after a dropped read returns
+/// [`Error::Interrupted`] instead of continuing from a damaged position, and
+/// later calls return [`Error::Failed`]. Dropping a call that returned, or
+/// that only yielded an already scheduled triple, loses nothing.
 pub struct RdfXmlReader<R> {
     source: Source<R>,
     // bounded: the bytes of one XML event, capped by the per-event input budget.
     buffer: Vec<u8>,
     document: Document,
     state: State,
+    /// Set while a call awaits the next XML event; still set on entry only
+    /// when that call's future was dropped before the event completed.
+    reading: bool,
 }
 
 impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
@@ -53,6 +63,7 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
             buffer: Vec::new(),
             document: Document::new(config),
             state: State::Reading,
+            reading: false,
         }
     }
 
@@ -65,13 +76,19 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
             if self.state == State::Failed {
                 return Err(Error::Failed);
             }
+            if self.reading {
+                return Err(self.fail(Error::Interrupted));
+            }
             match self.document.next_triple() {
                 Ok(Some(triple)) => return Ok(Some(triple)),
                 Ok(None) if self.state == State::Complete => return Ok(None),
                 Ok(None) => {}
                 Err(error) => return Err(self.fail(error)),
             }
-            match self.read_event().await {
+            self.reading = true;
+            let progress = self.read_event().await;
+            self.reading = false;
+            match progress {
                 Ok(Progress::Complete) => self.state = State::Complete,
                 Ok(Progress::Reading) => {}
                 Err(error) => return Err(self.fail(error)),

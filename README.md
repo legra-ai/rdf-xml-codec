@@ -68,6 +68,10 @@ It recognizes those attributes even without an explicit version declaration,
 as exercised by the pinned RDF 1.2 tests. The reader accepts Unicode XML local names. Unsupported constructs return an error. Use a distinct blank-node scope for each document. If parsing fails,
 triples already pulled remain with the caller, and the reader then yields
 `Error::Failed`. Use a transactional consumer for atomic ingestion.
+Dropping a pending `next_triple` future while it awaits input can discard
+bytes the XML tokenizer already consumed, and a partially read XML event
+cannot be resumed. The next call then returns `Error::Interrupted` instead of
+continuing silently, and later calls return `Error::Failed`.
 The first writer emits one bounded RDF/XML description per triple. It awaits
 the Tokio sink before accepting another triple and writes a valid empty
 document on finish. It encodes scoped blank identifiers without a document
