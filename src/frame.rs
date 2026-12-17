@@ -10,7 +10,9 @@ use crate::xml_literal;
 
 pub(crate) enum Frame {
     Root(Context),
-    Node(Box<Node>),
+    /// Held inline: node elements open and close once per subject, so a box
+    /// would cost an allocation each.
+    Node(Node),
     /// An open property element; its state is the innermost entry of the
     /// document's property stack.
     Property,
@@ -29,11 +31,11 @@ pub(crate) struct Node {
 
 impl Node {
     pub(crate) fn frame(context: Context, subject: Subject) -> Frame {
-        Frame::Node(Box::new(Self {
+        Frame::Node(Self {
             context,
             subject,
             members: 0,
-        }))
+        })
     }
 }
 

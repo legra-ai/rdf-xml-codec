@@ -2,7 +2,7 @@
 
 use quick_xml::Reader;
 use rdf_structural_model::Triple;
-use tokio::io::{AsyncRead, AsyncReadExt, BufReader, Take};
+use tokio::io::AsyncRead;
 
 use crate::document::{Document, Progress};
 use crate::event_input::EventInput;
@@ -11,7 +11,7 @@ use crate::{Config, Error};
 /// The source may read ahead by at most one buffer of this size.
 const READ_AHEAD_BYTES: usize = 8192;
 
-type Source<R> = Reader<EventInput<BufReader<Take<R>>>>;
+type Source<R> = Reader<EventInput<R>>;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum State {
@@ -52,10 +52,7 @@ pub struct RdfXmlReader<R> {
 impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     pub fn new(source: R, config: Config) -> Self {
         let limit = config.max_bytes.get() as u64;
-        let mut source = Reader::from_reader(EventInput::new(BufReader::with_capacity(
-            READ_AHEAD_BYTES,
-            source.take(limit.saturating_add(1)),
-        )));
+        let mut source = Reader::from_reader(EventInput::new(source, READ_AHEAD_BYTES, limit));
         source.config_mut().expand_empty_elements = true;
         source.config_mut().check_comments = true;
         Self {
@@ -108,7 +105,7 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         self.source.get_mut().begin(max_event_bytes);
         let event = self.source.read_event_into_async(&mut self.buffer).await;
         if self.source.buffer_position() > limit as u64
-            || self.source.get_ref().inner().get_ref().limit() == 0
+            || self.source.get_ref().over_document_budget()
         {
             return Err(Error::InputLimit { limit });
         }

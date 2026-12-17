@@ -39,7 +39,13 @@ impl<'e> Attributes<'e> {
         entities: &LocalEntities,
     ) -> Result<Self, Error> {
         let mut result = Self::default();
-        for attr in element.attributes() {
+        // Distinct written names expand to distinct names, so the expanded
+        // duplicate checks below also refuse repeated written names. Only
+        // ignored `xml` names need the tokenizer's own check.
+        let mut ignored_names = false;
+        let mut attributes = element.attributes();
+        attributes.with_checks(false);
+        for attr in attributes {
             let attr = attr.map_err(|_| Error::Syntax("invalid attribute"))?;
             if attr.key.as_namespace_binding().is_some() {
                 continue;
@@ -50,7 +56,10 @@ impl<'e> Attributes<'e> {
             let destination = match scopes.rdf_attribute(key)? {
                 AttributeName::XmlBase => &mut result.base,
                 AttributeName::XmlLang => &mut result.language,
-                AttributeName::XmlReserved => continue,
+                AttributeName::XmlReserved => {
+                    ignored_names = true;
+                    continue;
+                }
                 AttributeName::Unqualified => {
                     return Err(Error::Syntax("expected a namespace-qualified name"));
                 }
@@ -99,6 +108,11 @@ impl<'e> Attributes<'e> {
             };
             if destination.replace(value).is_some() {
                 return Err(Error::Syntax("duplicate expanded attribute name"));
+            }
+        }
+        if ignored_names {
+            for attr in element.attributes() {
+                attr.map_err(|_| Error::Syntax("invalid attribute"))?;
             }
         }
         Ok(result)

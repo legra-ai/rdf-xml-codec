@@ -142,12 +142,14 @@ impl Document {
                 Term::Iri(element.name),
             ));
         }
-        self.output.attributes(
-            element.attributes.properties,
-            subject.clone(),
-            context.clone(),
-            self.config.max_literal_bytes,
-        );
+        if !element.attributes.properties.is_empty() {
+            self.output.attributes(
+                element.attributes.properties,
+                subject.clone(),
+                context.clone(),
+                self.config.max_literal_bytes,
+            );
+        }
         match self.frames.last_mut() {
             Some(Frame::Property) => {
                 let property = self.properties.innermost();
