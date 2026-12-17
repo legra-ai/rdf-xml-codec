@@ -8,8 +8,11 @@ use quick_xml::events::BytesStart;
 
 use crate::local_entities::LocalEntities;
 use crate::scopes::{AttributeName, NamespaceScopes};
-use crate::terms::check_text;
 use crate::{Error, ITS, RDF, Syntax};
+
+mod lexer;
+
+use lexer::AttributeLexer;
 
 /// The RDF/XML syntax attributes and property attributes of one element.
 #[derive(Default)]
@@ -32,25 +35,33 @@ pub(crate) struct Attributes<'e> {
 }
 
 impl<'e> Attributes<'e> {
-    pub(crate) fn parse(
+    /// Classify the attributes of `element` into these empty attributes,
+    /// filled in place instead of returned by value.
+    pub(crate) fn read(
+        &mut self,
         scopes: &mut NamespaceScopes,
         element: &'e BytesStart<'_>,
         syntax: Syntax,
         entities: &LocalEntities,
-    ) -> Result<Self, Error> {
-        let mut result = Self::default();
-        for attr in element.attributes() {
-            let attr = attr.map_err(|_| Error::Syntax("invalid attribute"))?;
+    ) -> Result<(), Error> {
+        // Distinct written names expand to distinct names, so the expanded
+        // duplicate checks below also refuse repeated written names. Only
+        // ignored `xml` names need the tokenizer's own check.
+        let mut ignored_names = false;
+        for attr in AttributeLexer::new(element.attributes_raw()) {
+            let attr = attr?;
             if attr.key.as_namespace_binding().is_some() {
                 continue;
             }
             let key = attr.key;
             let value = entities.normalize_value(attr)?;
-            check_text(&value)?;
             let destination = match scopes.rdf_attribute(key)? {
-                AttributeName::XmlBase => &mut result.base,
-                AttributeName::XmlLang => &mut result.language,
-                AttributeName::XmlReserved => continue,
+                AttributeName::XmlBase => &mut self.base,
+                AttributeName::XmlLang => &mut self.language,
+                AttributeName::XmlReserved => {
+                    ignored_names = true;
+                    continue;
+                }
                 AttributeName::Unqualified => {
                     return Err(Error::Syntax("expected a namespace-qualified name"));
                 }
@@ -60,23 +71,21 @@ impl<'e> Attributes<'e> {
                         name.namespace(),
                         name.local(),
                     ) {
-                        (Some("about"), _, _) => &mut result.about,
-                        (Some("nodeID"), _, _) => &mut result.node_id,
-                        (Some("ID"), _, _) => &mut result.id,
-                        (Some("resource"), _, _) => &mut result.resource,
-                        (Some("datatype"), _, _) => &mut result.datatype,
-                        (Some("parseType"), _, _) => &mut result.parse_type,
+                        (Some("about"), _, _) => &mut self.about,
+                        (Some("nodeID"), _, _) => &mut self.node_id,
+                        (Some("ID"), _, _) => &mut self.id,
+                        (Some("resource"), _, _) => &mut self.resource,
+                        (Some("datatype"), _, _) => &mut self.datatype,
+                        (Some("parseType"), _, _) => &mut self.parse_type,
                         (Some("annotation"), _, _) if syntax == Syntax::Rdf12 => {
-                            &mut result.annotation
+                            &mut self.annotation
                         }
                         (Some("annotationNodeID"), _, _) if syntax == Syntax::Rdf12 => {
-                            &mut result.annotation_node_id
+                            &mut self.annotation_node_id
                         }
-                        (Some("version"), _, _) if syntax == Syntax::Rdf12 => {
-                            &mut result.rdf_version
-                        }
-                        (_, ITS, "dir") if syntax == Syntax::Rdf12 => &mut result.direction,
-                        (_, ITS, "version") if syntax == Syntax::Rdf12 => &mut result.its_version,
+                        (Some("version"), _, _) if syntax == Syntax::Rdf12 => &mut self.rdf_version,
+                        (_, ITS, "dir") if syntax == Syntax::Rdf12 => &mut self.direction,
+                        (_, ITS, "version") if syntax == Syntax::Rdf12 => &mut self.its_version,
                         (Some(name), _, _)
                             if name == "li"
                                 || name == "Description"
@@ -85,7 +94,7 @@ impl<'e> Attributes<'e> {
                             return Err(Error::Syntax("reserved RDF attribute"));
                         }
                         _ => {
-                            if result
+                            if self
                                 .properties
                                 .insert(name.into_owned().into_iri(), value.into_owned())
                                 .is_some()
@@ -101,7 +110,12 @@ impl<'e> Attributes<'e> {
                 return Err(Error::Syntax("duplicate expanded attribute name"));
             }
         }
-        Ok(result)
+        if ignored_names {
+            for attr in element.attributes() {
+                attr.map_err(|_| Error::Syntax("invalid attribute"))?;
+            }
+        }
+        Ok(())
     }
 }
 

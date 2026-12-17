@@ -74,7 +74,8 @@ impl NamespaceScopes {
         self.depth += 1;
         // Most elements declare no namespaces; a byte search of the raw
         // attributes avoids decoding them a second time.
-        if !element.attributes_raw().contains("xmlns") {
+        let raw = element.attributes_raw().as_bytes();
+        if !memchr::memchr_iter(b'x', raw).any(|at| raw[at..].starts_with(b"xmlns")) {
             return Ok(());
         }
         for attr in element.attributes() {
@@ -141,10 +142,7 @@ impl NamespaceScopes {
 
     /// The cached expansion of a prefixed name written as `raw`.
     fn cached(&self, raw: &str) -> Option<usize> {
-        let (prefix, local) = raw.split_once(':')?;
-        let binding = self.binding(prefix)?;
-        self.names
-            .position(local, |declaration| declaration == binding)
+        self.names.position(raw)
     }
 
     /// The expanded name of a node or property element.
@@ -163,7 +161,7 @@ impl NamespaceScopes {
             && !qualified.is_xml_reserved()
             && self.declarations[declaration].is_absolute()
         {
-            self.names.insert(expanded.clone(), declaration);
+            self.names.insert(name.into_inner(), expanded.clone());
         }
         Ok(expanded.into_iri())
     }
@@ -174,10 +172,16 @@ impl NamespaceScopes {
         &'a mut self,
         key: QName<'_>,
     ) -> Result<AttributeName<'a>, Error> {
-        if let Some(index) = self.cached(key.into_inner()) {
-            return Ok(AttributeName::Qualified(Cow::Borrowed(
-                self.names.at(index),
-            )));
+        match key.into_inner() {
+            "xml:lang" => return Ok(AttributeName::XmlLang),
+            "xml:base" => return Ok(AttributeName::XmlBase),
+            raw => {
+                if let Some(index) = self.cached(raw) {
+                    return Ok(AttributeName::Qualified(Cow::Borrowed(
+                        self.names.at(index),
+                    )));
+                }
+            }
         }
         let name = QualifiedName::parse(key)?;
         let prefix = match (name.prefix(), name.local()) {
@@ -192,7 +196,7 @@ impl NamespaceScopes {
             return Ok(AttributeName::Qualified(Cow::Owned(expanded)));
         }
         Ok(AttributeName::Qualified(
-            match self.names.insert(expanded.clone(), declaration) {
+            match self.names.insert(key.into_inner(), expanded.clone()) {
                 Some(index) => Cow::Borrowed(self.names.at(index)),
                 None => Cow::Owned(expanded),
             },

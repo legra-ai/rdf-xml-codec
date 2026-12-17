@@ -18,24 +18,29 @@ pub struct Run {
     full: bool,
     results: Option<PathBuf>,
     profile: Option<Subject>,
+    repeats: usize,
 }
 
 impl Run {
     /// Timed runs per subject in a full benchmark.
     const RUNS: usize = 5;
-    /// Repetitions of the profiled subject.
+    /// Default repetitions of the profiled subject.
     const PROFILE_REPEATS: usize = 50;
 
-    /// Reads `--bench`, `BENCH_RESULTS` and `BENCH_SUBJECT`.
+    /// Reads `--bench`, `BENCH_RESULTS`, `BENCH_SUBJECT` and `BENCH_REPEATS`.
     pub fn from_env() -> Self {
         let profile = env::var("BENCH_SUBJECT").ok().map(|index| {
             let index: usize = index.parse().expect("BENCH_SUBJECT is an index");
             Subject::ALL[index]
         });
+        let repeats = env::var("BENCH_REPEATS").map_or(Self::PROFILE_REPEATS, |repeats| {
+            repeats.parse().expect("BENCH_REPEATS is a count")
+        });
         Self {
             full: env::args().any(|argument| argument == "--bench"),
             results: env::var_os("BENCH_RESULTS").map(PathBuf::from),
             profile,
+            repeats,
         }
     }
 
@@ -54,7 +59,7 @@ impl Run {
         };
         Self::validate(&bench, &runtime);
         if let Some(subject) = self.profile {
-            for _ in 0..Self::PROFILE_REPEATS {
+            for _ in 0..self.repeats {
                 black_box(subject.execute(&bench));
             }
             return;

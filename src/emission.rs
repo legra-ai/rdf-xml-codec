@@ -147,6 +147,12 @@ impl Output {
         }
     }
 
+    /// The empty ready slot, when a plain triple scheduled now may wait
+    /// there; the caller builds the triple in place.
+    pub(crate) fn vacant_ready(&mut self) -> Option<&mut Option<Triple>> {
+        (self.ready.is_none() && self.pending.is_empty()).then_some(&mut self.ready)
+    }
+
     pub(crate) fn statement(&mut self, triple: Triple, identity: StatementIdentity) {
         if !identity.is_some() {
             return self.triple(triple);
@@ -189,6 +195,17 @@ impl Output {
             .pop()
             .expect("active triple-term capture")
             .ok_or(Error::Syntax("triple term content emits no triples"))
+    }
+
+    /// Whether the next triple is ready to yield as it is: scheduled alone
+    /// and not captured by a triple term.
+    pub(crate) const fn has_ready(&self) -> bool {
+        self.ready.is_some() && self.captures.is_empty()
+    }
+
+    /// Move out the triple [`Self::has_ready`] found.
+    pub(crate) fn take_ready(&mut self) -> Triple {
+        self.ready.take().expect("a ready triple")
     }
 
     /// Yield the next scheduled triple that is not captured by a triple term.

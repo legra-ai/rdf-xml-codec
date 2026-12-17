@@ -1,5 +1,6 @@
 //! IRI, blank node, and XML character helpers shared by the reader.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use iri_namespace::LocalGrammar;
@@ -20,8 +21,27 @@ pub(crate) fn fresh_blank(config: &Config, counter: &mut usize) -> Result<BlankN
     // An explicit rdf:nodeID is an NCName and cannot begin with a digit.
     // Each generated identity consumes at least one byte of the document.
     *counter += 1;
-    BlankNodeId::try_new(config.scope.clone(), format!("0{counter}"))
+    BlankNodeId::try_new(config.scope.clone(), generated_label(*counter))
         .map_err(|_| Error::Syntax("invalid blank node label"))
+}
+
+/// `0` followed by the decimal counter, written without the formatter.
+fn generated_label(counter: usize) -> String {
+    let mut digits = [0u8; 20];
+    let mut rest = counter;
+    let mut start = digits.len();
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    let mut label = String::with_capacity(1 + digits.len() - start);
+    label.push('0');
+    label.extend(digits[start..].iter().map(|&digit| char::from(digit)));
+    label
 }
 
 pub(crate) fn blank(config: &Config, id: &str) -> Result<BlankNodeId, Error> {
@@ -55,24 +75,65 @@ pub(crate) fn xml_whitespace(text: &str) -> bool {
         .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
-pub(crate) fn check_text(text: &str) -> Result<&str, Error> {
-    // ASCII control characters other than tab, newline and carriage return
-    // are the only invalid ASCII characters. The branch-free scan lets the
-    // compiler check whole vectors of bytes at once.
-    if text.is_ascii() {
-        let control = text.bytes().fold(false, |found, b| {
-            found | ((b < 0x20) & (b != b'\t') & (b != b'\n') & (b != b'\r'))
-        });
-        return if control {
-            Err(Error::Syntax("invalid XML 1.0 character"))
-        } else {
-            Ok(text)
-        };
+/// Character data checked as [`check_text`] does, borrowed unchanged when
+/// it holds no control byte and so no carriage return to normalize.
+pub(crate) fn checked_content<'t>(
+    raw: &'t str,
+    normalized: impl FnOnce() -> Cow<'t, str>,
+) -> Result<Cow<'t, str>, Error> {
+    let bytes = raw.as_bytes();
+    if !has_control_or(bytes, [0xEF]) {
+        return Ok(Cow::Borrowed(raw));
     }
-    if text.chars().any(|c| !matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
-        return Err(Error::Syntax("invalid XML 1.0 character"));
+    check_characters(bytes, 0, bytes.len())?;
+    Ok(normalized())
+}
+
+pub(crate) fn check_text(text: &str) -> Result<&str, Error> {
+    // Valid UTF-8 excludes surrogates, so the only characters XML 1.0
+    // forbids are ASCII controls other than tab, newline and carriage
+    // return, and the noncharacters U+FFFE and U+FFFF (EF BF BE, EF BF BF).
+    let bytes = text.as_bytes();
+    if has_control_or(bytes, [0xEF]) {
+        check_characters(bytes, 0, bytes.len())?;
     }
     Ok(text)
+}
+
+/// Whether `bytes` holds a byte below 0x20 or equal to one of `wanted`,
+/// screened eight bytes at a time. Tab, newline and carriage return count
+/// as controls.
+pub(crate) fn has_control_or<const N: usize>(bytes: &[u8], wanted: [u8; N]) -> bool {
+    const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
+    const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
+    const SPACES: u64 = u64::from_ne_bytes([0x20; 8]);
+    let (words, rest) = bytes.as_chunks::<8>();
+    let mut hits = 0;
+    for word in words {
+        let value = u64::from_ne_bytes(*word);
+        hits |= value.wrapping_sub(SPACES) & !value;
+        for byte in wanted {
+            let equal = value ^ u64::from_ne_bytes([byte; 8]);
+            hits |= equal.wrapping_sub(ONES) & !equal;
+        }
+    }
+    hits & HIGHS != 0 || rest.iter().any(|b| *b < 0x20 || wanted.contains(b))
+}
+
+/// Checks the characters starting in `bytes[from..to]`.
+fn check_characters(bytes: &[u8], from: usize, to: usize) -> Result<(), Error> {
+    for at in from..to {
+        let invalid = match bytes[at] {
+            b'\t' | b'\n' | b'\r' => false,
+            byte if byte < 0x20 => true,
+            0xEF => bytes[at + 1] == 0xBF && matches!(bytes[at + 2], 0xBE | 0xBF),
+            _ => false,
+        };
+        if invalid {
+            return Err(Error::Syntax("invalid XML 1.0 character"));
+        }
+    }
+    Ok(())
 }
 
 /// Resolved `rdf:ID` values seen so far, which must be unique per document.

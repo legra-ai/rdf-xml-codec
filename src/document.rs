@@ -13,7 +13,7 @@ use crate::language_contexts::LanguageContexts;
 use crate::local_entities::LocalEntities;
 use crate::property_stack::PropertyStack;
 use crate::scopes::NamespaceScopes;
-use crate::terms::{IdRegistry, check_text, xml_whitespace};
+use crate::terms::{IdRegistry, check_text, checked_content, xml_whitespace};
 use crate::vocabulary::Vocabulary;
 use crate::{Config, Error};
 
@@ -64,6 +64,16 @@ impl Document {
         }
     }
 
+    /// Whether a completed triple waits to be yielded as it is.
+    pub(crate) const fn has_ready_triple(&self) -> bool {
+        self.output.has_ready()
+    }
+
+    /// Move out the triple [`Self::has_ready_triple`] found.
+    pub(crate) fn take_ready_triple(&mut self) -> Triple {
+        self.output.take_ready()
+    }
+
     /// The next completed triple, if one is scheduled.
     pub(crate) fn next_triple(&mut self) -> Result<Option<Triple>, Error> {
         self.output.next(&self.rdf)
@@ -98,15 +108,14 @@ impl Document {
                     // Whitespace between elements needs no EOL normalization.
                     return Ok(Progress::Reading);
                 }
-                check_text(raw)?;
-                self.push_text(&value.xml10_content())?;
+                self.push_text(&checked_content(raw, || value.xml10_content())?)?;
             }
             Event::CData(value) => {
-                check_text(value.as_ref())?;
+                let content = checked_content(value.as_ref(), || value.xml10_content())?;
                 if !matches!(self.frames.last(), Some(Frame::Property)) {
                     return Err(Error::Syntax("CDATA outside a property"));
                 }
-                self.push_text(&value.xml10_content())?;
+                self.push_text(&content)?;
             }
             Event::GeneralRef(value) => {
                 if !matches!(self.frames.last(), Some(Frame::Property)) {
@@ -205,6 +214,12 @@ impl Document {
             Some(Frame::Node(node)) => node.subject.clone(),
             _ => unreachable!("a property element is enclosed by a node element"),
         }
+    }
+
+    /// Whether a whitespace-only text event would change nothing: no
+    /// literal collects it and no XML literal records it.
+    pub(crate) fn ignores_whitespace(&self) -> bool {
+        !self.collects_text() && !matches!(self.frames.last(), Some(Frame::XmlLiteral(_)))
     }
 
     /// Whether character data accumulates into a property literal.

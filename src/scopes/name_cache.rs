@@ -8,10 +8,10 @@ const CAPACITY: usize = 32;
 /// Prefixed XML names already validated and expanded under the current
 /// bindings, so a repeated name is neither re-validated nor re-parsed.
 ///
-/// An entry records the declaration its prefix resolved to instead of the
-/// name as written: the prefix is that declaration's label and the local
-/// name is the expansion's suffix. Every change to the in-scope bindings
-/// clears the cache, so the recorded declarations stay valid.
+/// An entry is keyed by the name as written: while the bindings are
+/// unchanged, the same prefixed name always has the same expansion. Every
+/// change to the in-scope bindings clears the cache. A lookup compares a
+/// hash of the written name before its bytes.
 #[derive(Default)]
 pub(super) struct NameCache {
     // bounded: at most CAPACITY entries; a full cache stops remembering.
@@ -25,33 +25,67 @@ pub(super) struct NameCache {
 }
 
 struct Entry {
+    key: WrittenName,
     name: ExpandedName,
-    /// The index of the declaration the prefix resolved to; it shares the
-    /// padding after the name's 32-bit local offset.
-    declaration: u32,
+}
+
+/// A prefixed name as written in a start tag, with its hash.
+struct WrittenName {
+    hash: u64,
+    // bounded: one XML name, capped by the per-event input budget.
+    text: Box<str>,
+}
+
+impl WrittenName {
+    /// The length mixed with the first and last eight bytes: the hash only
+    /// filters candidates before their bytes are compared, and prefixed
+    /// names differ in their prefix or local-name ends.
+    fn hash(text: &str) -> u64 {
+        let bytes = text.as_bytes();
+        let (head, tail) = match bytes.first_chunk::<8>().zip(bytes.last_chunk::<8>()) {
+            Some((head, tail)) => (u64::from_le_bytes(*head), u64::from_le_bytes(*tail)),
+            // Short names fold in byte by byte; fixed-size loads above need
+            // no copy call.
+            None => {
+                let word = bytes
+                    .iter()
+                    .fold(0, |word: u64, &byte| word << 8 | u64::from(byte));
+                (word, word)
+            }
+        };
+        (head ^ tail.rotate_left(29) ^ bytes.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    }
+
+    fn is(&self, hash: u64, text: &str) -> bool {
+        self.hash == hash && *self.text == *text
+    }
 }
 
 impl NameCache {
-    /// The entry for `local` under the declaration that `prefix_is` accepts.
-    pub(super) fn position(&self, local: &str, prefix_is: impl Fn(usize) -> bool) -> Option<usize> {
+    /// The entry for the prefixed name written as `text`.
+    pub(super) fn position(&self, text: &str) -> Option<usize> {
+        let hash = WrittenName::hash(text);
         self.entries
             .iter()
-            .position(|entry| entry.name.local() == local && prefix_is(entry.declaration as usize))
+            .position(|entry| entry.key.is(hash, text))
     }
 
     pub(super) fn at(&self, index: usize) -> &ExpandedName {
         &self.entries[index].name
     }
 
-    /// Remember `name` and return its index, or `None` once full.
-    pub(super) fn insert(&mut self, name: ExpandedName, declaration: usize) -> Option<usize> {
+    /// Remember the expansion of the name written as `text` and return its
+    /// index, or `None` once full.
+    pub(super) fn insert(&mut self, text: &str, name: ExpandedName) -> Option<usize> {
         if self.entries.len() == CAPACITY {
             return None;
         }
-        // A declaration index beyond 32 bits is simply not remembered.
-        let declaration = u32::try_from(declaration).ok()?;
+        let key = WrittenName {
+            hash: WrittenName::hash(text),
+            text: text.into(),
+        };
         self.entries.reserve_exact(1);
-        self.entries.push(Box::new(Entry { name, declaration }));
+        self.entries.push(Box::new(Entry { key, name }));
         Some(self.entries.len() - 1)
     }
 

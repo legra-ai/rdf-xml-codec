@@ -8,7 +8,7 @@ use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
 use crate::document::Document;
 use crate::frame::{
-    Collection, Frame, Node, Property, PropertyValue, StatementIdentity, TripleTerm, XmlLiteral,
+    Collection, Frame, Node, PropertyValue, StatementIdentity, TripleTerm, XmlLiteral,
 };
 use crate::terms::{blank, fresh_blank, iri, resolve};
 use crate::{Error, RDF, Syntax, xml_literal};
@@ -24,10 +24,10 @@ struct Head {
 impl Document {
     pub(in crate::document) fn start_property(
         &mut self,
-        element: Element<'_>,
+        element: Element<'_, '_>,
     ) -> Result<(), Error> {
         let rdf_name = element.rdf_name();
-        let attrs = &element.attributes;
+        let attrs = &*element.attributes;
         if attrs.about.is_some() {
             return Err(Error::Syntax("property rdf:about"));
         }
@@ -42,7 +42,7 @@ impl Document {
         };
         let context = node.context.clone();
         let Element { name, attributes } = element;
-        let attrs = &attributes;
+        let attrs = &*attributes;
         let context = self.languages.derive(context, attrs)?;
         let predicate = if is_member {
             // Every list item consumes document bytes. The input
@@ -152,7 +152,11 @@ impl Document {
         Ok(())
     }
 
-    fn start_plain_property(&mut self, attrs: Attributes<'_>, head: Head) -> Result<(), Error> {
+    fn start_plain_property(
+        &mut self,
+        attrs: &mut Attributes<'_>,
+        head: Head,
+    ) -> Result<(), Error> {
         let object = match (attrs.resource.as_deref(), attrs.node_id.as_deref()) {
             (Some(reference), None) => Some(Term::Iri(resolve(reference, head.context.base())?)),
             (None, Some(id)) => Some(Term::BlankNode(blank(&self.config, id)?)),
@@ -174,19 +178,18 @@ impl Document {
         if object.is_some() && datatype.is_some() {
             return Err(Error::Syntax("literal datatype on resource property"));
         }
-        self.properties.push(Property {
-            identity: head.identity,
-            predicate: head.predicate,
-            context: head.context,
-            value: match (object, datatype) {
-                (Some(object), _) => PropertyValue::Object(object),
-                (None, Some(datatype)) => PropertyValue::Typed(datatype),
-                (None, None) => PropertyValue::Text,
-            },
-            text: String::new(),
-            nested_node: false,
-            attributes: attrs.properties,
-        });
+        let value = match (object, datatype) {
+            (Some(object), _) => PropertyValue::Object(object),
+            (None, Some(datatype)) => PropertyValue::Typed(datatype),
+            (None, None) => PropertyValue::Text,
+        };
+        self.properties.open(
+            head.identity,
+            head.predicate,
+            head.context,
+            value,
+            std::mem::take(&mut attrs.properties),
+        );
         self.push_frame(Frame::Property);
         Ok(())
     }

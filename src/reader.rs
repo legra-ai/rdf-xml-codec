@@ -1,17 +1,20 @@
 //! The pull reader: one XML event read per scheduled-triple shortfall.
 
-use quick_xml::Reader;
+use std::task::{Context, Poll, ready};
+
 use rdf_structural_model::Triple;
-use tokio::io::{AsyncRead, AsyncReadExt, BufReader, Take};
+use tokio::io::AsyncRead;
+
+use self::next_triple::NextTriple;
 
 use crate::document::{Document, Progress};
-use crate::event_input::EventInput;
+use crate::tokenizer::Tokenizer;
 use crate::{Config, Error};
 
-/// The source may read ahead by at most one buffer of this size.
-const READ_AHEAD_BYTES: usize = 8192;
+mod next_triple;
 
-type Source<R> = Reader<EventInput<BufReader<Take<R>>>>;
+/// The source may read ahead by at most one read of this size.
+const READ_AHEAD_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum State {
@@ -25,23 +28,19 @@ enum State {
 /// The input budget includes all XML bytes. The tokenizer and decoded literal
 /// each have separate budgets, defaulting to 128 KiB and 1 MiB respectively.
 /// The element stack is bounded by the configured depth, defaulting to 64.
-/// The source may read ahead by one 8 KiB buffer. The reader reads the next
+/// The source may read ahead by one 4 KiB read. The reader reads the next
 /// XML event only when the caller pulls and no completed triple is pending,
 /// so a caller that stops pulling stops reading.
 ///
 /// After an error the reader yields [`Error::Failed`].
 ///
-/// Cancellation: dropping a pending [`RdfXmlReader::next_triple`] future while
-/// it awaits input can discard bytes the XML tokenizer already consumed, and
-/// the tokenizer cannot resume a partially read event. The reader records
-/// every read in flight; the next call after a dropped read returns
-/// [`Error::Interrupted`] instead of continuing from a damaged position, and
-/// later calls return [`Error::Failed`]. Dropping a call that returned, or
+/// Cancellation: the reader does not resume a read whose
+/// [`RdfXmlReader::next_triple`] future was dropped while it awaited input.
+/// It records every read in flight; the next call after a dropped read
+/// returns [`Error::Interrupted`], and later calls return [`Error::Failed`]. Dropping a call that returned, or
 /// that only yielded an already scheduled triple, loses nothing.
 pub struct RdfXmlReader<R> {
-    source: Source<R>,
-    // bounded: the bytes of one XML event, capped by the per-event input budget.
-    buffer: Vec<u8>,
+    source: Tokenizer<R>,
     document: Document,
     state: State,
     /// Set while a call awaits the next XML event; still set on entry only
@@ -51,16 +50,14 @@ pub struct RdfXmlReader<R> {
 
 impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     pub fn new(source: R, config: Config) -> Self {
-        let limit = config.max_bytes.get() as u64;
-        let mut source = Reader::from_reader(EventInput::new(BufReader::with_capacity(
+        let source = Tokenizer::new(
+            source,
             READ_AHEAD_BYTES,
-            source.take(limit.saturating_add(1)),
-        )));
-        source.config_mut().expand_empty_elements = true;
-        source.config_mut().check_comments = true;
+            config.max_bytes.get(),
+            config.max_event_bytes,
+        );
         Self {
             source,
-            buffer: Vec::new(),
             document: Document::new(config),
             state: State::Reading,
             reading: false,
@@ -71,29 +68,48 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     ///
     /// A scheduled triple moves straight from the emission queue to the
     /// caller; only a shortfall reads the next XML event.
-    pub async fn next_triple(&mut self) -> Result<Option<Triple>, Error> {
+    pub fn next_triple(&mut self) -> impl Future<Output = Result<Option<Triple>, Error>> + '_ {
+        NextTriple::new(self)
+    }
+
+    /// The next result reachable from the input already buffered, or
+    /// `Pending` when the input window must be refilled first; no waker is
+    /// registered, the caller refills.
+    fn poll_buffered(&mut self) -> Poll<Result<Option<Triple>, Error>> {
         loop {
             if self.state == State::Failed {
-                return Err(Error::Failed);
+                return Poll::Ready(Err(Error::Failed));
             }
             if self.reading {
-                return Err(self.fail(Error::Interrupted));
+                return Poll::Ready(Err(self.fail(Error::Interrupted)));
+            }
+            // A lone ready triple moves straight into the result.
+            if self.document.has_ready_triple() {
+                return Poll::Ready(Ok(Some(self.document.take_ready_triple())));
             }
             match self.document.next_triple() {
-                Ok(Some(triple)) => return Ok(Some(triple)),
-                Ok(None) if self.state == State::Complete => return Ok(None),
+                Ok(Some(triple)) => return Poll::Ready(Ok(Some(triple))),
+                Ok(None) if self.state == State::Complete => return Poll::Ready(Ok(None)),
                 Ok(None) => {}
-                Err(error) => return Err(self.fail(error)),
+                Err(error) => return Poll::Ready(Err(self.fail(error))),
             }
-            self.reading = true;
-            let progress = self.read_event().await;
-            self.reading = false;
-            match progress {
-                Ok(Progress::Complete) => self.state = State::Complete,
-                Ok(Progress::Reading) => {}
-                Err(error) => return Err(self.fail(error)),
+            // Events already in the input window are handled without
+            // awaiting; only a refill suspends.
+            match self.handle_buffered_event() {
+                Ok(Some(Progress::Complete)) => self.state = State::Complete,
+                Ok(Some(Progress::Reading)) => {}
+                Ok(None) => return Poll::Pending,
+                Err(error) => return Poll::Ready(Err(self.fail(error))),
             }
         }
+    }
+
+    /// Refill the input window for the call that found it short.
+    fn poll_refill(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
+        self.reading = true;
+        let filled = ready!(self.source.poll_fill(cx));
+        self.reading = false;
+        Poll::Ready(filled.map_err(|error| self.fail(error)))
     }
 
     fn fail(&mut self, error: Error) -> Error {
@@ -101,26 +117,12 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         error
     }
 
-    async fn read_event(&mut self) -> Result<Progress, Error> {
-        let limit = self.document.config.max_bytes.get();
-        let max_event_bytes = self.document.config.max_event_bytes;
-        self.buffer.clear();
-        self.source.get_mut().begin(max_event_bytes);
-        let event = self.source.read_event_into_async(&mut self.buffer).await;
-        if self.source.buffer_position() > limit as u64
-            || self.source.get_ref().inner().get_ref().limit() == 0
-        {
-            return Err(Error::InputLimit { limit });
+    /// Handles the next event if the input window holds it.
+    fn handle_buffered_event(&mut self) -> Result<Option<Progress>, Error> {
+        let document = &self.document;
+        match self.source.next_event(|| document.ignores_whitespace())? {
+            Some(event) => self.document.handle(event).map(Some),
+            None => Ok(None),
         }
-        if self.source.get_ref().exceeded() {
-            return Err(Error::EventLimit {
-                limit: max_event_bytes,
-            });
-        }
-        let event = event.map_err(|error| match error {
-            quick_xml::Error::Io(error) => Error::Io(error),
-            error => Error::Xml(error),
-        })?;
-        self.document.handle(event)
     }
 }

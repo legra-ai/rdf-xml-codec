@@ -1,10 +1,10 @@
 //! End-element handling: completing properties, collections, and triple terms.
 
-use rdf_structural_model::{Literal, Subject, Term, Triple};
+use rdf_structural_model::{Subject, Term, Triple};
 
 use super::Document;
 use crate::Error;
-use crate::frame::{Frame, PropertyValue};
+use crate::frame::Frame;
 
 impl Document {
     pub(super) fn end(&mut self) -> Result<(), Error> {
@@ -22,19 +22,30 @@ impl Document {
                 self.output.statement(link, collection.identity);
             }
             Some(Frame::Property) => {
-                let p = self.properties.pop();
-                let object = match p.value {
-                    PropertyValue::Object(object) if p.text.is_empty() => object,
-                    PropertyValue::Object(_) => {
-                        return Err(Error::Syntax("text in resource property"));
-                    }
-                    PropertyValue::Typed(datatype) => Term::Literal(
-                        Literal::typed(p.text, datatype)
-                            .map_err(|_| Error::Syntax("invalid typed literal"))?,
-                    ),
-                    PropertyValue::Text => Term::Literal(p.context.string(p.text, &self.rdf)?),
-                };
-                if !p.attributes.is_empty() {
+                let entry = self.properties.close();
+                let predicate = entry
+                    .predicate
+                    .take()
+                    .expect("an open property's predicate");
+                let identity = std::mem::take(&mut entry.identity);
+                if entry.attributes.is_empty()
+                    && !identity.is_some()
+                    && let Some(slot) = self.output.vacant_ready()
+                {
+                    let subject = match self.frames.last() {
+                        Some(Frame::Node(node)) => node.subject.clone(),
+                        _ => unreachable!("a property element is enclosed by a node element"),
+                    };
+                    *slot = Some(Triple::new(
+                        subject,
+                        predicate,
+                        entry.take_object(&self.rdf)?,
+                    ));
+                    return Ok(());
+                }
+                let object = entry.take_object(&self.rdf)?;
+                let attributes = std::mem::take(&mut entry.attributes);
+                if !attributes.is_empty() {
                     let subject = match &object {
                         Term::Iri(iri) => Subject::Iri(iri.clone()),
                         Term::BlankNode(blank) => Subject::BlankNode(blank.clone()),
@@ -42,16 +53,17 @@ impl Document {
                             return Err(Error::Syntax("property attributes require a resource"));
                         }
                     };
+                    let context = entry.context.clone();
                     self.output.attributes(
-                        p.attributes,
+                        attributes,
                         subject,
-                        p.context,
+                        context,
                         self.config.max_literal_bytes,
                     );
                 }
                 self.output.statement(
-                    Triple::new(self.enclosing_subject(), p.predicate, object),
-                    p.identity,
+                    Triple::new(self.enclosing_subject(), predicate, object),
+                    identity,
                 );
             }
             _ => {}

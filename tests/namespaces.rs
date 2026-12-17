@@ -130,21 +130,24 @@ async fn rdf_predicates_use_the_document_prefix() {
         Term::Literal(Literal::string("v")),
     );
     let xml = written(&triple).await.unwrap();
-    assert!(xml.contains("<rdf:value rdf:datatype="));
-    assert!(!xml.contains("xmlns:p="));
+    assert!(xml.contains("<rdf:value>v</rdf:value>"));
+    assert!(!xml.contains("rdf:datatype="));
+    assert!(!xml.contains("xmlns:n="));
     let read = read_all(xml.as_bytes(), &config(xml.len())).await.unwrap();
     assert_eq!(read, [triple]);
 }
 
 #[tokio::test]
-async fn other_predicates_declare_a_fresh_namespace() {
+async fn other_predicates_declare_a_default_namespace() {
     let triple = Triple::new(
         Subject::Iri(iri("urn:s")),
         iri("https://example.org/vocab#name"),
         Term::Iri(iri("urn:o")),
     );
     let xml = written(&triple).await.unwrap();
-    assert!(xml.contains(r#"<p:name xmlns:p="https://example.org/vocab#" rdf:resource="urn:o"/>"#));
+    assert!(xml.contains(r#"<name xmlns="https://example.org/vocab#" rdf:resource="urn:o"/>"#));
+    let read = read_all(xml.as_bytes(), &config(xml.len())).await.unwrap();
+    assert_eq!(read, [triple]);
 }
 
 #[tokio::test]

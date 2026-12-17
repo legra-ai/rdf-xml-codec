@@ -3,14 +3,18 @@
 use std::collections::BTreeMap;
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
+use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
 
+use crate::Error;
 use crate::context::Context;
+use crate::vocabulary::Vocabulary;
 use crate::xml_literal;
 
 pub(crate) enum Frame {
     Root(Context),
-    Node(Box<Node>),
+    /// Held inline: node elements open and close once per subject, so a box
+    /// would cost an allocation each.
+    Node(Node),
     /// An open property element; its state is the innermost entry of the
     /// document's property stack.
     Property,
@@ -29,11 +33,11 @@ pub(crate) struct Node {
 
 impl Node {
     pub(crate) fn frame(context: Context, subject: Subject) -> Frame {
-        Frame::Node(Box::new(Self {
+        Frame::Node(Self {
             context,
             subject,
             members: 0,
-        }))
+        })
     }
 }
 
@@ -83,9 +87,13 @@ pub(crate) enum PropertyValue {
 
 /// An open property element. Its subject is the enclosing node's, read from
 /// the node frame below it instead of being copied.
+///
+/// Entries are reused: closing one takes its predicate, value, text,
+/// attributes and identity out in place, leaving `predicate` `None`, `value`
+/// [`PropertyValue::Text`] and `text` empty until it is reopened.
 pub(crate) struct Property {
     pub(crate) identity: StatementIdentity,
-    pub(crate) predicate: Iri<String>,
+    pub(crate) predicate: Option<Iri<String>>,
     pub(crate) context: Context,
     pub(crate) value: PropertyValue,
     // bounded: capped by the configured literal byte budget.
@@ -93,6 +101,69 @@ pub(crate) struct Property {
     pub(crate) nested_node: bool,
     // bounded: the attributes of one start tag, capped by the per-event input budget.
     pub(crate) attributes: BTreeMap<Iri<String>, String>,
+}
+
+impl Property {
+    pub(crate) fn new(
+        identity: StatementIdentity,
+        predicate: Iri<String>,
+        context: Context,
+        value: PropertyValue,
+        attributes: BTreeMap<Iri<String>, String>,
+    ) -> Self {
+        Self {
+            identity,
+            predicate: Some(predicate),
+            context,
+            value,
+            text: String::new(),
+            nested_node: false,
+            attributes,
+        }
+    }
+
+    /// Reopen this closed entry for a new property element. Fields are set
+    /// one at a time, so the entry is not built elsewhere and copied in;
+    /// a text value is already in place.
+    #[inline]
+    pub(crate) fn reopen(
+        &mut self,
+        identity: StatementIdentity,
+        predicate: Iri<String>,
+        context: Context,
+        value: PropertyValue,
+        attributes: BTreeMap<Iri<String>, String>,
+    ) {
+        self.identity = identity;
+        self.predicate = Some(predicate);
+        self.context = context;
+        if !matches!(value, PropertyValue::Text) {
+            self.value = value;
+        }
+        self.nested_node = false;
+        self.attributes = attributes;
+    }
+}
+
+impl Property {
+    /// Take the object of this closing property: its text as a literal, or
+    /// the resource or typed value it holds.
+    #[inline]
+    pub(crate) fn take_object(&mut self, rdf: &Vocabulary) -> Result<Term, Error> {
+        let text = std::mem::take(&mut self.text);
+        if matches!(self.value, PropertyValue::Text) {
+            return Ok(Term::Literal(self.context.string(text, rdf)?));
+        }
+        match std::mem::replace(&mut self.value, PropertyValue::Text) {
+            PropertyValue::Object(object) if text.is_empty() => Ok(object),
+            PropertyValue::Object(_) => Err(Error::Syntax("text in resource property")),
+            PropertyValue::Typed(datatype) => Ok(Term::Literal(
+                Literal::typed(text, datatype)
+                    .map_err(|_| Error::Syntax("invalid typed literal"))?,
+            )),
+            PropertyValue::Text => unreachable!("a text value is checked first"),
+        }
+    }
 }
 
 pub(crate) struct TripleTerm {
