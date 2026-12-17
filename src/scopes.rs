@@ -74,7 +74,8 @@ impl NamespaceScopes {
         self.depth += 1;
         // Most elements declare no namespaces; a byte search of the raw
         // attributes avoids decoding them a second time.
-        if !element.attributes_raw().contains("xmlns") {
+        let raw = element.attributes_raw().as_bytes();
+        if !memchr::memchr_iter(b'x', raw).any(|at| raw[at..].starts_with(b"xmlns")) {
             return Ok(());
         }
         for attr in element.attributes() {
