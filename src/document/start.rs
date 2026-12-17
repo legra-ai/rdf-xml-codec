@@ -34,7 +34,8 @@ impl Document {
             });
         }
         let name = self.scopes.element_iri(element.name())?;
-        let mut attributes = Attributes::parse(
+        let mut attributes = Attributes::default();
+        attributes.read(
             &mut self.scopes,
             element,
             self.config.syntax,
