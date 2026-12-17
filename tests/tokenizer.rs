@@ -95,3 +95,21 @@ async fn refuses_mismatched_and_unclosed_markup() {
         );
     }
 }
+
+#[tokio::test]
+async fn skipped_whitespace_still_counts_against_the_event_budget() {
+    let open = "<r:RDF xmlns:r=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">";
+    let limited = |document: &str| {
+        config(document.len()).with_state_limits(
+            NonZeroUsize::new(64).unwrap(),
+            NonZeroUsize::new(64).unwrap(),
+        )
+    };
+    let fits = format!("{open}{}</r:RDF>", " ".repeat(64));
+    read_all(fits.as_bytes(), &limited(&fits)).await.unwrap();
+    let over = format!("{open}{}</r:RDF>", " ".repeat(65));
+    assert!(matches!(
+        read_all(over.as_bytes(), &limited(&over)).await,
+        Err(Error::EventLimit { limit: 64 })
+    ));
+}

@@ -20,8 +20,27 @@ pub(crate) fn fresh_blank(config: &Config, counter: &mut usize) -> Result<BlankN
     // An explicit rdf:nodeID is an NCName and cannot begin with a digit.
     // Each generated identity consumes at least one byte of the document.
     *counter += 1;
-    BlankNodeId::try_new(config.scope.clone(), format!("0{counter}"))
+    BlankNodeId::try_new(config.scope.clone(), generated_label(*counter))
         .map_err(|_| Error::Syntax("invalid blank node label"))
+}
+
+/// `0` followed by the decimal counter, written without the formatter.
+fn generated_label(counter: usize) -> String {
+    let mut digits = [0u8; 20];
+    let mut rest = counter;
+    let mut start = digits.len();
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    let mut label = String::with_capacity(1 + digits.len() - start);
+    label.push('0');
+    label.extend(digits[start..].iter().map(|&digit| char::from(digit)));
+    label
 }
 
 pub(crate) fn blank(config: &Config, id: &str) -> Result<BlankNodeId, Error> {
@@ -56,20 +75,19 @@ pub(crate) fn xml_whitespace(text: &str) -> bool {
 }
 
 pub(crate) fn check_text(text: &str) -> Result<&str, Error> {
-    // ASCII control characters other than tab, newline and carriage return
-    // are the only invalid ASCII characters. The branch-free scan lets the
-    // compiler check whole vectors of bytes at once.
-    if text.is_ascii() {
-        let control = text.bytes().fold(false, |found, b| {
-            found | ((b < 0x20) & (b != b'\t') & (b != b'\n') & (b != b'\r'))
-        });
-        return if control {
-            Err(Error::Syntax("invalid XML 1.0 character"))
-        } else {
-            Ok(text)
-        };
-    }
-    if text.chars().any(|c| !matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
+    // Valid UTF-8 excludes surrogates, so the only characters XML 1.0
+    // forbids are ASCII controls other than tab, newline and carriage
+    // return, and the noncharacters U+FFFE and U+FFFF (EF BF BE, EF BF BF).
+    // The branch-free control scan lets the compiler check whole vectors.
+    let bytes = text.as_bytes();
+    let control = bytes.iter().fold(false, |found, &b| {
+        found | ((b < 0x20) & (b != b'\t') & (b != b'\n') & (b != b'\r'))
+    });
+    let noncharacter = || {
+        memchr::memchr_iter(0xEF, bytes)
+            .any(|at| bytes[at + 1] == 0xBF && matches!(bytes[at + 2], 0xBE | 0xBF))
+    };
+    if control || noncharacter() {
         return Err(Error::Syntax("invalid XML 1.0 character"));
     }
     Ok(text)

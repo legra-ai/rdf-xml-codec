@@ -22,8 +22,27 @@ use self::input::Input;
 use self::open_names::OpenNames;
 use self::scan::{Scan, Scanner, Token};
 use crate::Error;
+use crate::terms::xml_whitespace;
 
 const BYTE_ORDER_MARK: &str = "\u{FEFF}";
+
+/// Whether whitespace-only text events reach the caller.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Whitespace {
+    Reported,
+    /// The caller would ignore them; they are consumed while scanning.
+    Skipped,
+}
+
+impl Whitespace {
+    pub(crate) const fn skipped_when(ignored: bool) -> Self {
+        if ignored {
+            Self::Skipped
+        } else {
+            Self::Reported
+        }
+    }
+}
 
 /// What the next call must do before scanning.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -84,8 +103,9 @@ impl<R> Tokenizer<R> {
 
 impl<R: AsyncRead + Unpin> Tokenizer<R> {
     /// The next XML event, borrowed from the input window until the next
-    /// call.
-    pub(crate) async fn next_event(&mut self) -> Result<Event<'_>, Error> {
+    /// call. Skipped whitespace-only text still counts as its own event
+    /// against the event budget.
+    pub(crate) async fn next_event(&mut self, whitespace: Whitespace) -> Result<Event<'_>, Error> {
         self.input.consume(std::mem::take(&mut self.lent));
         match self.step {
             Step::Begin => {
@@ -104,11 +124,21 @@ impl<R: AsyncRead + Unpin> Tokenizer<R> {
             Step::Scan => {}
             Step::Done => return Ok(Event::Eof),
         }
-        let scanned = self.scan().await;
-        let (token, len) = self.budgeted(scanned)?;
-        if len > self.max_event_bytes {
-            return Err(self.event_limit());
-        }
+        let (token, len) = loop {
+            let scanned = self.scan().await;
+            let (token, len) = self.budgeted(scanned)?;
+            if len > self.max_event_bytes {
+                return Err(self.event_limit());
+            }
+            if whitespace == Whitespace::Skipped
+                && matches!(token, Token::Text)
+                && xml_whitespace(&self.input.window()[..len])
+            {
+                self.input.consume(len);
+                continue;
+            }
+            break (token, len);
+        };
         self.lent = len;
         let text = &self.input.window()[..len];
         Self::event(&mut self.open, &mut self.step, token, text).map_err(Error::Xml)

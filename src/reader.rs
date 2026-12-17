@@ -4,7 +4,7 @@ use rdf_structural_model::Triple;
 use tokio::io::AsyncRead;
 
 use crate::document::{Document, Progress};
-use crate::tokenizer::Tokenizer;
+use crate::tokenizer::{Tokenizer, Whitespace};
 use crate::{Config, Error};
 
 /// The source may read ahead by at most one read of this size.
@@ -93,7 +93,8 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     }
 
     async fn read_event(&mut self) -> Result<Progress, Error> {
-        let event = self.source.next_event().await?;
+        let skip = Whitespace::skipped_when(self.document.ignores_whitespace());
+        let event = self.source.next_event(skip).await?;
         self.document.handle(event)
     }
 }

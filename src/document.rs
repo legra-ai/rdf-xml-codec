@@ -207,6 +207,12 @@ impl Document {
         }
     }
 
+    /// Whether a whitespace-only text event would change nothing: no
+    /// literal collects it and no XML literal records it.
+    pub(crate) fn ignores_whitespace(&self) -> bool {
+        !self.collects_text() && !matches!(self.frames.last(), Some(Frame::XmlLiteral(_)))
+    }
+
     /// Whether character data accumulates into a property literal.
     fn collects_text(&self) -> bool {
         matches!(self.frames.last(), Some(Frame::Property))
