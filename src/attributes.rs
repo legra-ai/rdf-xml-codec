@@ -66,11 +66,7 @@ impl<'e> Attributes<'e> {
                     return Err(Error::Syntax("expected a namespace-qualified name"));
                 }
                 AttributeName::Qualified(name) => {
-                    match (
-                        name.rdf_local(),
-                        name.namespace(),
-                        name.local(),
-                    ) {
+                    match (name.rdf_local(), name.namespace(), name.local()) {
                         (Some("about"), _, _) => &mut self.about,
                         (Some("nodeID"), _, _) => &mut self.node_id,
                         (Some("ID"), _, _) => &mut self.id,

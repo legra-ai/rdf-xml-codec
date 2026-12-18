@@ -4,11 +4,11 @@ use quick_xml::events::BytesStart;
 use rdf_structural_model::{Subject, Term, Triple};
 
 use super::Document;
+use crate::Error;
 use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
 use crate::frame::{Frame, Node, PropertyValue};
 use crate::terms::{blank, fresh_blank, resolve, subject_term, xml_whitespace};
-use crate::Error;
 use crate::xml_name::ExpandedName;
 
 mod property;

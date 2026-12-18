@@ -152,7 +152,9 @@ impl Scanner {
 
     /// Why the last scan reported [`Scan::Failed`].
     pub(super) fn take_failure(&mut self) -> quick_xml::Error {
-        self.failure.take().expect("a failed scan records its error")
+        self.failure
+            .take()
+            .expect("a failed scan records its error")
     }
 
     #[inline]
@@ -212,9 +214,10 @@ impl Scanner {
                 None => Scan::Incomplete,
             }),
             Pending::Reference => match memchr::memchr3(b';', b'&', b'<', &window[from..]) {
-                Some(at) if window[from + at] == b';' => {
-                    Ok(Scan::event(Token::Reference(Span::new(1, from + at)), from + at + 1))
-                }
+                Some(at) if window[from + at] == b';' => Ok(Scan::event(
+                    Token::Reference(Span::new(1, from + at)),
+                    from + at + 1,
+                )),
                 None if !last => Ok(Scan::Incomplete),
                 _ => Err(IllFormedError::UnclosedReference.into()),
             },

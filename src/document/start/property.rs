@@ -134,8 +134,7 @@ impl Document {
             context,
             identity,
         } = head;
-        let context =
-            context.unwrap_or_else(|| Self::innermost_node(&self.frames).context.clone());
+        let context = context.unwrap_or_else(|| Self::innermost_node(&self.frames).context.clone());
         let subject = self.enclosing_subject();
         if parse_type == "Triple" && context.triple_terms() {
             if identity.is_some() {

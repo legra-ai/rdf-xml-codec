@@ -90,7 +90,8 @@ impl<R> Input<R> {
         let wanted = self.capacity.max(self.bytes.len() + 1);
         if self.bytes.capacity() < wanted {
             // Grows to one read first, then by the unread event's length.
-            self.bytes.reserve_exact(wanted.max(2 * self.bytes.len()) - self.bytes.len());
+            self.bytes
+                .reserve_exact(wanted.max(2 * self.bytes.len()) - self.bytes.len());
         }
     }
 
