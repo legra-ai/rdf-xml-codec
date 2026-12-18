@@ -1,6 +1,5 @@
 //! Start-element handling: the document element and node elements.
 
-use iri_rfc3987::Iri;
 use quick_xml::events::BytesStart;
 use rdf_structural_model::{Subject, Term, Triple};
 
@@ -9,20 +8,21 @@ use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
 use crate::frame::{Frame, Node, PropertyValue};
 use crate::terms::{blank, fresh_blank, resolve, subject_term, xml_whitespace};
-use crate::{Error, RDF};
+use crate::Error;
+use crate::xml_name::ExpandedName;
 
 mod property;
 
 /// The expanded name of a start element and its classified attributes,
 /// which stay in the start handler's frame instead of moving with the name.
 pub(super) struct Element<'a, 'e> {
-    name: Iri<String>,
+    name: ExpandedName,
     attributes: &'a mut Attributes<'e>,
 }
 
 impl Element<'_, '_> {
     fn rdf_name(&self) -> Option<&str> {
-        self.name.as_str().strip_prefix(RDF)
+        self.name.rdf_local()
     }
 }
 
@@ -33,7 +33,7 @@ impl Document {
                 limit: self.config.max_depth,
             });
         }
-        let name = self.scopes.element_iri(element.name())?;
+        let name = self.scopes.element_name(element.name())?;
         let mut attributes = Attributes::default();
         attributes.read(
             &mut self.scopes,
@@ -102,7 +102,10 @@ impl Document {
                     return Err(Error::Syntax("text around nested resource"));
                 }
                 property.text.clear();
-                Ok(property.context.clone())
+                match &property.context {
+                    Some(context) => Ok(context.clone()),
+                    None => Ok(Self::property_node(&self.frames).context.clone()),
+                }
             }
             _ => Ok(Context::document(self.scopes.base())),
         }
@@ -143,7 +146,7 @@ impl Document {
             self.output.triple(Triple::new(
                 subject.clone(),
                 self.rdf.type_.clone(),
-                Term::Iri(element.name),
+                Term::Iri(element.name.into_iri()),
             ));
         }
         if !element.attributes.properties.is_empty() {

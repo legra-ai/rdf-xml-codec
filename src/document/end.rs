@@ -28,22 +28,21 @@ impl Document {
                     .take()
                     .expect("an open property's predicate");
                 let identity = std::mem::take(&mut entry.identity);
+                let Some(Frame::Node(node)) = self.frames.last() else {
+                    unreachable!("a property element is enclosed by a node element");
+                };
                 if entry.attributes.is_empty()
                     && !identity.is_some()
                     && let Some(slot) = self.output.vacant_ready()
                 {
-                    let subject = match self.frames.last() {
-                        Some(Frame::Node(node)) => node.subject.clone(),
-                        _ => unreachable!("a property element is enclosed by a node element"),
-                    };
                     *slot = Some(Triple::new(
-                        subject,
+                        node.subject.clone(),
                         predicate,
-                        entry.take_object(&self.rdf)?,
+                        entry.take_object(&self.rdf, &node.context)?,
                     ));
                     return Ok(());
                 }
-                let object = entry.take_object(&self.rdf)?;
+                let object = entry.take_object(&self.rdf, &node.context)?;
                 let attributes = std::mem::take(&mut entry.attributes);
                 if !attributes.is_empty() {
                     let subject = match &object {
@@ -53,7 +52,10 @@ impl Document {
                             return Err(Error::Syntax("property attributes require a resource"));
                         }
                     };
-                    let context = entry.context.clone();
+                    let context = entry
+                        .context
+                        .clone()
+                        .unwrap_or_else(|| node.context.clone());
                     self.output.attributes(
                         attributes,
                         subject,

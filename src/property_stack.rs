@@ -38,7 +38,7 @@ impl PropertyStack {
         &mut self,
         identity: StatementIdentity,
         predicate: Iri<String>,
-        context: Context,
+        context: Option<Context>,
         value: PropertyValue,
         attributes: BTreeMap<Iri<String>, String>,
     ) {

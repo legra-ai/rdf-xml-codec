@@ -8,7 +8,7 @@ use rdf_structural_model::{Literal, Subject, Term, Triple};
 
 use crate::datatype::LastDatatype;
 use crate::emission::Output;
-use crate::frame::Frame;
+use crate::frame::{Frame, Node};
 use crate::language_contexts::LanguageContexts;
 use crate::local_entities::LocalEntities;
 use crate::property_stack::PropertyStack;
@@ -205,6 +205,15 @@ impl Document {
     fn push_frame(&mut self, frame: Frame) {
         self.frames.reserve_exact(1);
         self.frames.push(frame);
+    }
+
+    /// The node element enclosing the innermost property element, which is
+    /// the innermost frame.
+    fn property_node(frames: &[Frame]) -> &Node {
+        match frames.iter().rev().nth(1) {
+            Some(Frame::Node(node)) => node,
+            _ => unreachable!("a property element is enclosed by a node element"),
+        }
     }
 
     /// The subject of the innermost open node element, which encloses every

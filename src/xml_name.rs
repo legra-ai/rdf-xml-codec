@@ -4,7 +4,7 @@ use iri_namespace::LocalGrammar;
 use iri_rfc3987::Iri;
 use quick_xml::name::QName;
 
-use crate::Error;
+use crate::{Error, RDF};
 
 /// The lexical parts of an XML qualified name, each a validated `NCName`.
 #[derive(Clone, Copy)]
@@ -53,6 +53,9 @@ pub(crate) struct ExpandedName {
     /// Where the local name starts; names are capped by the per-event
     /// input budget, and a name beyond 4 GiB is refused.
     local_start: u32,
+    /// Whether the IRI starts with the RDF namespace, decided once per
+    /// expansion so cached names are classified without comparing text.
+    rdf: bool,
 }
 
 impl ExpandedName {
@@ -60,15 +63,22 @@ impl ExpandedName {
     pub(crate) fn expanded(iri: Iri<String>, local: &str) -> Result<Self, Error> {
         let local_start = u32::try_from(iri.as_str().len() - local.len())
             .map_err(|_| Error::Syntax("expanded XML name exceeds 4 GiB"))?;
-        Ok(Self { iri, local_start })
+        let rdf = iri.as_str().starts_with(RDF);
+        Ok(Self {
+            iri,
+            local_start,
+            rdf,
+        })
+    }
+
+    /// The IRI after the RDF namespace, when it starts with it.
+    #[inline]
+    pub(crate) fn rdf_local(&self) -> Option<&str> {
+        self.rdf.then(|| &self.iri.as_str()[RDF.len()..])
     }
 
     fn local_start(&self) -> usize {
         self.local_start as usize
-    }
-
-    pub(crate) fn as_str(&self) -> &str {
-        self.iri.as_str()
     }
 
     pub(crate) fn namespace(&self) -> &str {

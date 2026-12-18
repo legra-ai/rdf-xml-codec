@@ -17,8 +17,17 @@ use crate::{Error, RDF, Syntax, xml_literal};
 /// subject is the enclosing node's.
 struct Head {
     predicate: Iri<String>,
-    context: Context,
+    /// The element's own context, or `None` when it inherits the enclosing
+    /// node's context unchanged.
+    context: Option<Context>,
     identity: StatementIdentity,
+}
+
+impl Head {
+    /// The context of the property element, given the enclosing node's.
+    fn context<'c>(&'c self, node: &'c Context) -> &'c Context {
+        self.context.as_ref().unwrap_or(node)
+    }
 }
 
 impl Document {
@@ -40,19 +49,25 @@ impl Document {
         let Some(Frame::Node(node)) = self.frames.last_mut() else {
             unreachable!("property elements start inside a node");
         };
-        let context = node.context.clone();
         let Element { name, attributes } = element;
         let attrs = &*attributes;
-        let context = self.languages.derive(context, attrs)?;
+        let context = self.languages.changed(&node.context, attrs)?;
         let predicate = if is_member {
             // Every list item consumes document bytes. The input
             // budget bounds the number of increments by usize::MAX.
             node.members += 1;
             iri(format!("{RDF}_{}", node.members))?
         } else {
-            name
+            name.into_iri()
         };
-        let identity = self.statement_identity(attrs, &context)?;
+        let identity = if attrs.states_identity() {
+            let context = context
+                .clone()
+                .unwrap_or_else(|| Self::innermost_node(&self.frames).context.clone());
+            self.statement_identity(attrs, &context)?
+        } else {
+            StatementIdentity::default()
+        };
         let head = Head {
             predicate,
             context,
@@ -61,6 +76,15 @@ impl Document {
         match attrs.parse_type.as_deref() {
             Some(parse_type) => self.start_parse_type(parse_type, attrs, head),
             None => self.start_plain_property(attributes, head),
+        }
+    }
+
+    /// The innermost frame, the node element enclosing a property element
+    /// that starts.
+    fn innermost_node(frames: &[Frame]) -> &Node {
+        match frames.last() {
+            Some(Frame::Node(node)) => node,
+            _ => unreachable!("property elements start inside a node"),
         }
     }
 
@@ -110,6 +134,8 @@ impl Document {
             context,
             identity,
         } = head;
+        let context =
+            context.unwrap_or_else(|| Self::innermost_node(&self.frames).context.clone());
         let subject = self.enclosing_subject();
         if parse_type == "Triple" && context.triple_terms() {
             if identity.is_some() {
@@ -152,13 +178,15 @@ impl Document {
         Ok(())
     }
 
+    #[inline(always)]
     fn start_plain_property(
         &mut self,
         attrs: &mut Attributes<'_>,
         head: Head,
     ) -> Result<(), Error> {
+        let context = head.context(&Self::innermost_node(&self.frames).context);
         let object = match (attrs.resource.as_deref(), attrs.node_id.as_deref()) {
-            (Some(reference), None) => Some(Term::Iri(resolve(reference, head.context.base())?)),
+            (Some(reference), None) => Some(Term::Iri(resolve(reference, context.base())?)),
             (None, Some(id)) => Some(Term::BlankNode(blank(&self.config, id)?)),
             (None, None) if !attrs.properties.is_empty() => Some(Term::BlankNode(fresh_blank(
                 &self.config,
@@ -170,7 +198,7 @@ impl Document {
         let datatype = attrs
             .datatype
             .as_deref()
-            .map(|value| self.datatypes.resolve(value, head.context.shared_base()))
+            .map(|value| self.datatypes.resolve(value, context.shared_base()))
             .transpose()?;
         if !attrs.properties.is_empty() && datatype.is_some() {
             return Err(Error::Unsupported("datatype with property attributes"));
