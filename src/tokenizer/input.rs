@@ -1,8 +1,9 @@
 //! The tokenizer's input window: text that the source fills and the
 //! tokenizer reads events from in place, within the document budget.
 //!
-//! Each read is checked as UTF-8 once, as a whole, so events are lent out
-//! as text without checking every event again.
+//! The source reads straight into the one buffer the window lives in, and
+//! each read is checked as UTF-8 once, as a whole, so events are lent out
+//! as text without copying or checking them again.
 
 use std::pin::Pin;
 use std::str::Utf8Error;
@@ -13,21 +14,21 @@ use tokio::io::{AsyncRead, ReadBuf};
 
 use crate::Error;
 
-/// The longest incomplete UTF-8 sequence a read can end with.
-const MAX_INCOMPLETE: usize = 3;
-
 /// Buffers a source and reads at most `max_bytes + 1` bytes from it, so an
 /// oversized document is detected. The window holds the unread text of the
-/// current event; it grows only to hold one event.
+/// current event; the buffer grows only to hold one event and one read.
 pub(super) struct Input<R> {
     inner: R,
-    // bounded: one read of fixed capacity.
-    read: Box<[u8]>,
-    /// Bytes at the start of `read` that end in an incomplete character.
-    carried: usize,
-    // bounded: grows only to hold one XML event, capped by the event budget.
-    text: String,
+    // bounded: grows only to hold one XML event and one read, capped by
+    // the event budget.
+    bytes: Vec<u8>,
+    /// The window starts here.
     start: usize,
+    /// `bytes[..checked]` is valid UTF-8; the bytes after it end in an
+    /// incomplete character that the next read completes.
+    checked: usize,
+    /// Bytes read per fill once the buffer has room.
+    capacity: usize,
     exhausted: bool,
     /// Invalid UTF-8 that ends the text, reported when an event reaches it.
     invalid: Option<Utf8Error>,
@@ -36,16 +37,15 @@ pub(super) struct Input<R> {
 }
 
 impl<R> Input<R> {
-    /// Reads `capacity` bytes at a time; the window starts with room for
-    /// an unread event's remainder and one read.
-    pub(super) fn new(inner: R, capacity: usize, max_bytes: u64) -> Self {
-        let capacity = capacity.max(MAX_INCOMPLETE + 1);
+    /// Reads up to `capacity` bytes at a time; the buffer is allocated by
+    /// the first read.
+    pub(super) const fn new(inner: R, capacity: usize, max_bytes: u64) -> Self {
         Self {
             inner,
-            read: vec![0; capacity].into_boxed_slice(),
-            carried: 0,
-            text: String::with_capacity(2 * capacity),
+            bytes: Vec::new(),
             start: 0,
+            checked: 0,
+            capacity,
             exhausted: false,
             invalid: None,
             unread: max_bytes.saturating_add(1),
@@ -53,8 +53,13 @@ impl<R> Input<R> {
     }
 
     /// The buffered text not yet consumed.
+    #[inline]
     pub(super) fn window(&self) -> &str {
-        &self.text[self.start..]
+        let checked = &self.bytes[self.start..self.checked];
+        // SAFETY: `decode` advances `checked` only over bytes that
+        // `str::from_utf8` accepted, and `start` only moves over whole
+        // events, which end on character boundaries.
+        unsafe { str::from_utf8_unchecked(checked) }
     }
 
     /// Whether no byte follows the window. Invalid UTF-8 after the window
@@ -63,7 +68,8 @@ impl<R> Input<R> {
         self.exhausted && self.invalid.is_none()
     }
 
-    pub(super) fn consume(&mut self, count: usize) {
+    #[inline]
+    pub(super) const fn consume(&mut self, count: usize) {
         self.start += count;
     }
 
@@ -72,26 +78,33 @@ impl<R> Input<R> {
         self.unread == 0
     }
 
-    /// Appends the complete characters of `bytes[..len]`, carrying an
-    /// incomplete last character to the next read.
-    fn decode(&mut self, len: usize) {
-        match str::from_utf8(&self.read[..len]) {
-            Ok(text) => {
-                self.text.push_str(text);
-                self.carried = 0;
-            }
+    /// Moves the unconsumed bytes to the front of the buffer and makes
+    /// room for one read; the buffer grows only when an event fills it.
+    fn make_room(&mut self) {
+        if self.start > 0 {
+            self.bytes.copy_within(self.start.., 0);
+            self.bytes.truncate(self.bytes.len() - self.start);
+            self.checked -= self.start;
+            self.start = 0;
+        }
+        let wanted = self.capacity.max(self.bytes.len() + 1);
+        if self.bytes.capacity() < wanted {
+            // Grows to one read first, then by the unread event's length.
+            self.bytes
+                .reserve_exact(wanted.max(2 * self.bytes.len()) - self.bytes.len());
+        }
+    }
+
+    /// Checks the bytes after `checked`, keeping an incomplete last
+    /// character for the next read.
+    fn decode(&mut self) {
+        match str::from_utf8(&self.bytes[self.checked..]) {
+            Ok(_) => self.checked = self.bytes.len(),
             Err(error) => {
-                let valid = error.valid_up_to();
-                if let Ok(text) = str::from_utf8(&self.read[..valid]) {
-                    self.text.push_str(text);
-                }
+                self.checked += error.valid_up_to();
                 if error.error_len().is_some() || self.exhausted {
                     self.invalid = Some(error);
                     self.exhausted = true;
-                    self.carried = 0;
-                } else {
-                    self.read.copy_within(valid..len, 0);
-                    self.carried = len - valid;
                 }
             }
         }
@@ -105,26 +118,27 @@ impl<R: AsyncRead + Unpin> Input<R> {
         if let Some(error) = self.invalid {
             return Poll::Ready(Err(Error::Xml(error.into())));
         }
-        if self.start > 0 {
-            self.text.drain(..self.start);
-            self.start = 0;
-        }
-        let room = (self.read.len() - self.carried)
+        self.make_room();
+        let spare = self.bytes.spare_capacity_mut();
+        let room = spare
+            .len()
             .min(usize::try_from(self.unread).unwrap_or(usize::MAX));
         if room == 0 {
             self.exhausted = true;
             return Poll::Ready(Ok(()));
         }
-        let mut read = ReadBuf::new(&mut self.read[self.carried..self.carried + room]);
+        let mut read = ReadBuf::uninit(&mut spare[..room]);
         if let Err(error) = ready!(Pin::new(&mut self.inner).poll_read(cx, &mut read)) {
             return Poll::Ready(Err(Error::Io(Arc::new(error))));
         }
         let count = read.filled().len();
+        // SAFETY: the source initialized the first `count` spare bytes.
+        unsafe { self.bytes.set_len(self.bytes.len() + count) };
         self.unread -= count as u64;
         if count == 0 {
             self.exhausted = true;
         }
-        self.decode(self.carried + count);
+        self.decode();
         Poll::Ready(Ok(()))
     }
 }

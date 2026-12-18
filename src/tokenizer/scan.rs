@@ -1,32 +1,79 @@
 //! Finds the extent of the next XML event in the input window. The scan
 //! resumes where it stopped when an event continues past the window.
 
-use std::ops::Range;
-
 use memchr::memmem;
 use quick_xml::errors::{IllFormedError, SyntaxError};
 use quick_xml::parser::{ElementParser, Parser, PiParser};
 
-/// The kind and content of one complete event, as ranges of the window.
-#[derive(Clone, Debug)]
+/// The longest event the scanner reports: offsets within an event are
+/// 32-bit, so a scan result fits in two registers.
+pub(super) const MAX_SCANNED_EVENT: usize = u32::MAX as usize - 1;
+
+/// Part of an event's text, as offsets from the event's start.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Span {
+    start: u32,
+    end: u32,
+}
+
+impl Span {
+    /// The span from `start` to `end`; an event longer than
+    /// [`MAX_SCANNED_EVENT`] is refused before any span of it is read.
+    const fn new(start: usize, end: usize) -> Self {
+        Self {
+            start: saturate(start),
+            end: saturate(end),
+        }
+    }
+
+    /// The spanned part of the event's `text`.
+    #[inline]
+    pub(super) fn of(self, text: &str) -> &str {
+        &text[self.start as usize..self.end as usize]
+    }
+}
+
+/// `value` as 32 bits, saturating; every value above [`MAX_SCANNED_EVENT`]
+/// marks an over-long event.
+const fn saturate(value: usize) -> u32 {
+    if value > u32::MAX as usize {
+        u32::MAX
+    } else {
+        value as u32
+    }
+}
+
+/// The kind and content of one complete event, as spans of the event.
+#[derive(Clone, Copy, Debug)]
 pub(super) enum Token {
     Text,
-    Reference(Range<usize>),
-    Start { name_len: usize, empty: bool },
+    Reference(Span),
+    Start { name_len: u32, empty: bool },
     End,
     Instruction,
-    Comment(Range<usize>),
-    CData(Range<usize>),
-    DocType(Range<usize>),
+    Comment(Span),
+    CData(Span),
+    DocType(Span),
     Eof,
 }
 
-/// The outcome of scanning the window once.
+/// The outcome of scanning the window once, small enough to return in
+/// registers: a failure leaves its error with the scanner.
+#[derive(Clone, Copy)]
 pub(super) enum Scan {
-    /// A complete event of the given length.
-    Event(Token, usize),
+    /// A complete event of the given length, saturated to 32 bits.
+    Event(Token, u32),
     /// The event continues past the window.
     Incomplete,
+    /// The window holds no well-formed event; see [`Scanner::take_failure`].
+    Failed,
+}
+
+impl Scan {
+    /// A complete event of `len` bytes.
+    const fn event(token: Token, len: usize) -> Self {
+        Self::Event(token, saturate(len))
+    }
 }
 
 /// The event being scanned, with the state carried across refills.
@@ -48,6 +95,8 @@ pub(super) struct Scanner {
     pending: Pending,
     /// Bytes of the pending event already scanned.
     scanned: usize,
+    /// Why the last scan failed.
+    failure: Option<quick_xml::Error>,
 }
 
 /// A section between fixed delimiters.
@@ -55,7 +104,7 @@ struct Delimited {
     open: &'static [u8],
     close: &'static [u8],
     unclosed: SyntaxError,
-    token: fn(Range<usize>) -> Token,
+    token: fn(Span) -> Token,
 }
 
 const COMMENT: Delimited = Delimited {
@@ -78,13 +127,38 @@ impl Scanner {
         Self {
             pending: Pending::None,
             scanned: 0,
+            failure: None,
         }
+    }
+
+    /// Whether no event is partly scanned, so the window starts an event.
+    #[inline]
+    pub(super) const fn is_idle(&self) -> bool {
+        matches!(self.pending, Pending::None)
     }
 
     /// Scans the event at the start of `window`; `last` tells whether any
     /// byte may follow the window.
     #[inline]
-    pub(super) fn scan(&mut self, window: &[u8], last: bool) -> Result<Scan, quick_xml::Error> {
+    pub(super) fn scan(&mut self, window: &[u8], last: bool) -> Scan {
+        match self.try_scan(window, last) {
+            Ok(scan) => scan,
+            Err(error) => {
+                self.failure = Some(error);
+                Scan::Failed
+            }
+        }
+    }
+
+    /// Why the last scan reported [`Scan::Failed`].
+    pub(super) fn take_failure(&mut self) -> quick_xml::Error {
+        self.failure
+            .take()
+            .expect("a failed scan records its error")
+    }
+
+    #[inline]
+    fn try_scan(&mut self, window: &[u8], last: bool) -> Result<Scan, quick_xml::Error> {
         if let Pending::None = self.pending {
             match Self::classify(window, last)? {
                 Some(pending) => {
@@ -98,7 +172,7 @@ impl Scanner {
         let scan = self.resume(window, last)?;
         match scan {
             Scan::Event(..) => self.pending = Pending::None,
-            Scan::Incomplete => self.scanned = self.scanned.max(window.len()),
+            Scan::Incomplete | Scan::Failed => self.scanned = self.scanned.max(window.len()),
         }
         Ok(scan)
     }
@@ -135,14 +209,15 @@ impl Scanner {
         match &mut self.pending {
             Pending::None => unreachable!("an event is pending"),
             Pending::Text => Ok(match memchr::memchr2(b'<', b'&', &window[from..]) {
-                Some(at) => Scan::Event(Token::Text, from + at),
-                None if last => Scan::Event(Token::Text, window.len()),
+                Some(at) => Scan::event(Token::Text, from + at),
+                None if last => Scan::event(Token::Text, window.len()),
                 None => Scan::Incomplete,
             }),
             Pending::Reference => match memchr::memchr3(b';', b'&', b'<', &window[from..]) {
-                Some(at) if window[from + at] == b';' => {
-                    Ok(Scan::Event(Token::Reference(1..from + at), from + at + 1))
-                }
+                Some(at) if window[from + at] == b';' => Ok(Scan::event(
+                    Token::Reference(Span::new(1, from + at)),
+                    from + at + 1,
+                )),
                 None if !last => Ok(Scan::Incomplete),
                 _ => Err(IllFormedError::UnclosedReference.into()),
             },
@@ -151,18 +226,18 @@ impl Scanner {
                     let len = from + at + 1;
                     let empty = window[..len].ends_with(b"/>");
                     let content = &window[1..len - if empty { 2 } else { 1 }];
-                    let name_len = Self::name_len(content);
-                    Ok(Scan::Event(Token::Start { name_len, empty }, len))
+                    let name_len = saturate(Self::name_len(content));
+                    Ok(Scan::event(Token::Start { name_len, empty }, len))
                 }
                 None => Self::unclosed(*parser, window, last),
             },
             // As in the XML parser itself, an end tag ends at its first `>`.
             Pending::End(parser) => match memchr::memchr(b'>', &window[from..]) {
-                Some(at) => Ok(Scan::Event(Token::End, from + at + 1)),
+                Some(at) => Ok(Scan::event(Token::End, from + at + 1)),
                 None => Self::unclosed(*parser, window, last),
             },
             Pending::Instruction(parser) => match parser.feed(&window[from..]) {
-                Some(at) => Ok(Scan::Event(Token::Instruction, from + at + 1)),
+                Some(at) => Ok(Scan::event(Token::Instruction, from + at + 1)),
                 None => Self::unclosed(*parser, window, last),
             },
             Pending::Comment => Self::delimited(window, last, from, &COMMENT),
@@ -229,8 +304,8 @@ impl Scanner {
         {
             Some(at) => {
                 let end = search + at;
-                Ok(Scan::Event(
-                    (section.token)(open.len()..end),
+                Ok(Scan::event(
+                    (section.token)(Span::new(open.len(), end)),
                     end + close.len(),
                 ))
             }
@@ -252,8 +327,8 @@ impl Scanner {
                 let content: &str = &text;
                 let start = content.as_ptr() as usize - window.as_ptr() as usize;
                 let len = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-                Ok(Scan::Event(
-                    Token::DocType(start..start + content.len()),
+                Ok(Scan::event(
+                    Token::DocType(Span::new(start, start + content.len())),
                     len,
                 ))
             }

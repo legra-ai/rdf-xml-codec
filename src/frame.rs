@@ -94,7 +94,9 @@ pub(crate) enum PropertyValue {
 pub(crate) struct Property {
     pub(crate) identity: StatementIdentity,
     pub(crate) predicate: Option<Iri<String>>,
-    pub(crate) context: Context,
+    /// The element's own context, or `None` when it inherits the enclosing
+    /// node's context unchanged.
+    pub(crate) context: Option<Context>,
     pub(crate) value: PropertyValue,
     // bounded: capped by the configured literal byte budget.
     pub(crate) text: String,
@@ -107,7 +109,7 @@ impl Property {
     pub(crate) fn new(
         identity: StatementIdentity,
         predicate: Iri<String>,
-        context: Context,
+        context: Option<Context>,
         value: PropertyValue,
         attributes: BTreeMap<Iri<String>, String>,
     ) -> Self {
@@ -130,7 +132,7 @@ impl Property {
         &mut self,
         identity: StatementIdentity,
         predicate: Iri<String>,
-        context: Context,
+        context: Option<Context>,
         value: PropertyValue,
         attributes: BTreeMap<Iri<String>, String>,
     ) {
@@ -147,12 +149,14 @@ impl Property {
 
 impl Property {
     /// Take the object of this closing property: its text as a literal, or
-    /// the resource or typed value it holds.
+    /// the resource or typed value it holds; `node` is the enclosing node's
+    /// context.
     #[inline]
-    pub(crate) fn take_object(&mut self, rdf: &Vocabulary) -> Result<Term, Error> {
+    pub(crate) fn take_object(&mut self, rdf: &Vocabulary, node: &Context) -> Result<Term, Error> {
         let text = std::mem::take(&mut self.text);
         if matches!(self.value, PropertyValue::Text) {
-            return Ok(Term::Literal(self.context.string(text, rdf)?));
+            let context = self.context.as_ref().unwrap_or(node);
+            return Ok(Term::Literal(context.string(text, rdf)?));
         }
         match std::mem::replace(&mut self.value, PropertyValue::Text) {
             PropertyValue::Object(object) if text.is_empty() => Ok(object),

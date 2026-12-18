@@ -61,6 +61,7 @@ impl Config {
     }
 
     /// Set the per-event input budget and the decoded literal byte budget.
+    /// The reader caps the per-event budget just below 4 GiB.
     pub const fn with_state_limits(
         mut self,
         max_event_bytes: NonZeroUsize,

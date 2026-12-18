@@ -64,6 +64,15 @@ pub(crate) fn fragment_free(base: &Iri<String>) -> Result<Iri<String>, Error> {
 }
 
 pub(crate) fn resolve(text: &str, base: &Iri<String>) -> Result<Iri<String>, Error> {
+    // An absolute IRI resolves to itself once its dot segments are removed;
+    // one without them is copied as parsed instead of rebuilt. A base with
+    // a fragment refuses every reference, so it takes the full path.
+    if let Ok(absolute) = Iri::parse(text)
+        && memchr::memmem::find(text.as_bytes(), b"/.").is_none()
+        && memchr::memchr(b'#', base.as_str().as_bytes()).is_none()
+    {
+        return Ok(absolute.to_owned());
+    }
     IriRef::parse(text)
         .map_err(|_| Error::Syntax("invalid IRI reference"))?
         .resolve_against(base)

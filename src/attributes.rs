@@ -8,7 +8,7 @@ use quick_xml::events::BytesStart;
 
 use crate::local_entities::LocalEntities;
 use crate::scopes::{AttributeName, NamespaceScopes};
-use crate::{Error, ITS, RDF, Syntax};
+use crate::{Error, ITS, Syntax};
 
 mod lexer;
 
@@ -66,11 +66,7 @@ impl<'e> Attributes<'e> {
                     return Err(Error::Syntax("expected a namespace-qualified name"));
                 }
                 AttributeName::Qualified(name) => {
-                    match (
-                        name.as_str().strip_prefix(RDF),
-                        name.namespace(),
-                        name.local(),
-                    ) {
+                    match (name.rdf_local(), name.namespace(), name.local()) {
                         (Some("about"), _, _) => &mut self.about,
                         (Some("nodeID"), _, _) => &mut self.node_id,
                         (Some("ID"), _, _) => &mut self.id,
@@ -129,6 +125,12 @@ impl Attributes<'_> {
             || self.direction.is_some()
             || self.its_version.is_some();
         self.language.as_deref().filter(|_| !others)
+    }
+
+    /// Whether the element names a reification or annotation of its
+    /// statement.
+    pub(crate) const fn states_identity(&self) -> bool {
+        self.id.is_some() || self.annotation.is_some() || self.annotation_node_id.is_some()
     }
 
     pub(crate) const fn changes_context(&self) -> bool {

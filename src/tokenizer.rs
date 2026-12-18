@@ -21,7 +21,7 @@ use tokio::io::AsyncRead;
 
 use self::input::Input;
 use self::open_names::OpenNames;
-use self::scan::{Scan, Scanner, Token};
+use self::scan::{MAX_SCANNED_EVENT, Scan, Scanner, Token};
 use crate::Error;
 use crate::terms::xml_whitespace;
 
@@ -54,7 +54,8 @@ pub(crate) struct Tokenizer<R> {
 
 impl<R> Tokenizer<R> {
     /// Reads at most `max_bytes` document bytes and `max_event_bytes` per
-    /// event, buffering `capacity` bytes ahead.
+    /// event, buffering `capacity` bytes ahead. No event exceeds
+    /// [`MAX_SCANNED_EVENT`], whatever the budget.
     pub(crate) fn new(
         source: R,
         capacity: usize,
@@ -68,7 +69,7 @@ impl<R> Tokenizer<R> {
             step: Step::Begin,
             lent: 0,
             max_bytes,
-            max_event_bytes,
+            max_event_bytes: max_event_bytes.min(MAX_SCANNED_EVENT),
         }
     }
 
@@ -118,13 +119,14 @@ impl<R> Tokenizer<R> {
             Step::Done => return Ok(Some(Event::Eof)),
         }
         let (token, len) = loop {
-            let scanned = self.scan();
-            let Some((token, len)) = self.budgeted(scanned)? else {
-                return Ok(None);
-            };
-            if len > self.max_event_bytes {
-                return Err(self.event_limit());
+            let skipped = self.whitespace_before_markup();
+            if skipped > 0 && ignored() {
+                self.input.consume(skipped);
             }
+            let (token, len) = match self.scan()? {
+                Some(scanned) => scanned,
+                None => return Ok(None),
+            };
             if matches!(token, Token::Text)
                 && xml_whitespace(&self.input.window()[..len])
                 && ignored()
@@ -141,15 +143,44 @@ impl<R> Tokenizer<R> {
             .map_err(Error::Xml)
     }
 
-    /// Scans the window for a complete event; `None` when it needs more
-    /// input and the event still fits its budget.
+    /// The length of the whitespace-only text that starts the window and
+    /// ends at markup, when it is a complete event within the event budget;
+    /// otherwise zero, and the scanner reads it as any other text.
+    #[inline]
+    fn whitespace_before_markup(&self) -> usize {
+        if !self.scanner.is_idle() {
+            return 0;
+        }
+        let window = self.input.window().as_bytes();
+        let bounded = &window[..window.len().min(self.max_event_bytes + 1)];
+        for (at, &byte) in bounded.iter().enumerate() {
+            match byte {
+                b' ' | b'\t' | b'\r' | b'\n' => {}
+                b'<' => return at,
+                _ => return 0,
+            }
+        }
+        0
+    }
+
+    /// Scans the window for a complete event within the event budget;
+    /// `None` when it needs more input and the event still fits its budget.
+    /// The document budget's error outranks every other outcome.
+    #[inline]
     fn scan(&mut self) -> Result<Option<(Token, usize)>, Error> {
         let window = self.input.window();
-        match self.scanner.scan(window.as_bytes(), self.input.exhausted()) {
-            Ok(Scan::Event(token, len)) => Ok(Some((token, len))),
-            Ok(Scan::Incomplete) if window.len() > self.max_event_bytes => Err(self.event_limit()),
-            Ok(Scan::Incomplete) => Ok(None),
-            Err(error) => Err(Error::Xml(error)),
+        let scan = self.scanner.scan(window.as_bytes(), self.input.exhausted());
+        if self.input.over_document_budget() {
+            return Err(Error::InputLimit {
+                limit: self.max_bytes,
+            });
+        }
+        match scan {
+            Scan::Event(_, len) if len as usize > self.max_event_bytes => Err(self.event_limit()),
+            Scan::Event(token, len) => Ok(Some((token, len as usize))),
+            Scan::Incomplete if window.len() > self.max_event_bytes => Err(self.event_limit()),
+            Scan::Incomplete => Ok(None),
+            Scan::Failed => Err(Error::Xml(self.scanner.take_failure())),
         }
     }
 
@@ -178,9 +209,10 @@ impl<R> Tokenizer<R> {
     ) -> Result<Event<'t>, quick_xml::Error> {
         Ok(match token {
             Token::Text => Event::Text(BytesText::from_escaped(text)),
-            Token::Reference(name) => Event::GeneralRef(BytesRef::new(&text[name])),
+            Token::Reference(name) => Event::GeneralRef(BytesRef::new(name.of(text))),
             Token::Start { name_len, empty } => {
                 let content = &text[1..text.len() - if empty { 2 } else { 1 }];
+                let name_len = name_len as usize;
                 open.push(&content[..name_len]);
                 if empty {
                     *step = Step::CloseEmpty;
@@ -190,14 +222,14 @@ impl<R> Tokenizer<R> {
             Token::End => Event::End(BytesEnd::new(Self::end(open, &text[2..text.len() - 1])?)),
             Token::Instruction => Self::instruction(text)?,
             Token::Comment(content) => {
-                let content = &text[content];
+                let content = content.of(text);
                 if content.contains("--") {
                     return Err(IllFormedError::DoubleHyphenInComment.into());
                 }
                 Event::Comment(BytesText::from_escaped(content))
             }
-            Token::CData(content) => Event::CData(BytesCData::new(&text[content])),
-            Token::DocType(content) => Event::DocType(BytesText::from_escaped(&text[content])),
+            Token::CData(content) => Event::CData(BytesCData::new(content.of(text))),
+            Token::DocType(content) => Event::DocType(BytesText::from_escaped(content.of(text))),
             Token::Eof => {
                 *step = Step::Done;
                 Event::Eof

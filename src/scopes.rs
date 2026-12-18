@@ -145,11 +145,19 @@ impl NamespaceScopes {
         self.names.position(raw)
     }
 
-    /// The expanded name of a node or property element.
-    pub(crate) fn element_iri(&mut self, name: QName<'_>) -> Result<Iri<String>, Error> {
-        if let Some(index) = self.cached(name.into_inner()) {
-            return Ok(self.names.at(index).clone().into_iri());
+    /// The expanded name of a node or property element. A remembered name
+    /// is cloned in place of the caller's; only a new one is expanded.
+    #[inline]
+    pub(crate) fn element_name(&mut self, name: QName<'_>) -> Result<ExpandedName, Error> {
+        match self.cached(name.into_inner()) {
+            Some(index) => Ok(self.names.at(index).clone()),
+            None => self.expand_element_name(name),
         }
+    }
+
+    /// Expand an element name not yet remembered, and remember it.
+    #[inline(never)]
+    fn expand_element_name(&mut self, name: QName<'_>) -> Result<ExpandedName, Error> {
         let qualified = QualifiedName::parse(name)?;
         let prefix = match qualified.prefix() {
             Some(prefix) => prefix,
@@ -163,7 +171,7 @@ impl NamespaceScopes {
         {
             self.names.insert(name.into_inner(), expanded.clone());
         }
-        Ok(expanded.into_iri())
+        Ok(expanded)
     }
 
     /// Classify an attribute name of a node or property element, expanding
