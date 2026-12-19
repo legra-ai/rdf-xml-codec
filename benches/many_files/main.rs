@@ -1,7 +1,7 @@
 //! Read many tiny RDF/XML files, alone and beside one huge file.
 //!
 //! `cargo bench --bench many_files` generates 10 000 files of about 1 to
-//! 10 KB and one of about 300 MB in the temporary directory, removes them
+//! 8 KB and one of about 255 MB in the temporary directory, removes them
 //! afterwards, and compares this crate's reader with `rio_xml`. Without
 //! `--bench` a small set is read once.
 //!

@@ -28,7 +28,7 @@ pub struct Files {
 }
 
 impl Files {
-    /// Writes `tiny` files of 1 to 11 catalogue records, about 1 to 10 KB,
+    /// Writes `tiny` files of 1 to 11 catalogue records, about 1 to 8 KB,
     /// and one of `huge_records` records.
     pub fn generate(tiny: usize, huge_records: usize) -> Self {
         let directory =

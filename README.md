@@ -153,7 +153,7 @@ buffer gets the rest. The default is 12 KiB: a 4 KiB input buffer and up to
 input buffer larger than 4 KiB starts at 4 KiB and doubles only while reads
 fill it, so a slow source never pays for a large budget.
 
-Time relative to the default, and peak heap, on the 17 MB benchmark document
+Time relative to the default, and peak heap, on the 14 MB benchmark document
 (median over four hosted runner CPUs; 13 distinct names):
 
 | Budget | Time, in memory | Time, `tokio::fs` | Peak heap, in memory | Peak heap, `tokio::fs` |
