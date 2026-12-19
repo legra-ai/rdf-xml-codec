@@ -4,8 +4,9 @@ Streaming Rust reader and writer for a subset of RDF/XML.
 
 `RdfXmlReader` pulls shared `rdf-structural-model` triples from a Tokio
 `AsyncRead`, one per `next_triple().await`. It reads the next XML event only
-when the caller pulls and no completed triple is pending, with at most 4 KiB
-of input read-ahead, and requires a document byte budget. Separate configurable XML event and
+when the caller pulls and no completed triple is pending, reads ahead at most
+one input buffer (4 KiB by default, see [Memory](#memory)), and requires a
+document byte budget. Separate configurable XML event and
 decoded literal limits default to 128 KiB and 1 MiB. The configurable XML
 element depth limit defaults to 64. The reader supports UTF-8 XML 1.0
 documents with an `rdf:RDF` wrapper or one standalone node. It
@@ -127,6 +128,126 @@ async fn print_triples(source: impl AsyncRead + Unpin) -> Result<(), Error> {
     Ok(())
 }
 ```
+
+## Memory
+
+`Config::with_memory_budget` sets how many bytes the reader may hold in its
+two working buffers: the input buffer, and a cache of expanded element and
+attribute names. The budget changes speed and memory, never which triples are
+read or when one is returned: a triple is returned as soon as its bytes have
+arrived, whatever the size of the buffer.
+
+```rust
+use rdf_xml_codec::{Config, MemoryBudget, MemoryBudgetError};
+
+fn frugal(config: Config) -> Result<Config, MemoryBudgetError> {
+    Ok(config.with_memory_budget(MemoryBudget::try_new(4 * 1024)?))
+}
+```
+
+The smallest budget, `MemoryBudget::MINIMUM`, is 512 bytes: a 512-byte input
+buffer and no name cache. Less is refused with `MemoryBudgetError`. Above it,
+names get up to two thirds of the budget and at most 8 KiB, and the input
+buffer gets the rest. The default is 12 KiB: a 4 KiB input buffer and up to
+8 KiB of names. The cache fills only as a document uses distinct names. An
+input buffer larger than 4 KiB starts at 4 KiB and doubles only while reads
+fill it, so a slow source never pays for a large budget.
+
+Time relative to the default, and peak heap, on the 14 MB benchmark document
+(median over four hosted runner CPUs; 13 distinct names):
+
+| Budget | Time, in memory | Time, `tokio::fs` | Peak heap, in memory | Peak heap, `tokio::fs` |
+| ---: | ---: | ---: | ---: | ---: |
+| 512 B | 1.42 | 3.94 | 3.1 KB | 4.0 KB |
+| 1 KiB | 1.38 | 3.91 | 3.6 KB | 4.5 KB |
+| 2 KiB | 1.18 | 3.07 | 4.6 KB | 5.6 KB |
+| 4 KiB | 1.01 | 1.73 | 6.1 KB | 7.9 KB |
+| 8 KiB | 1.00 | 1.19 | 7.5 KB | 10.6 KB |
+| 12 KiB (default) | 1.00 | 1.00 | 8.9 KB | 13.2 KB |
+| 16 KiB | 1.00 | 0.81 | 13.0 KB | 21.4 KB |
+| 32 KiB | 1.00 | 0.67 | 29.3 KB | 62.4 KB |
+| 64 KiB | 1.00 | 0.63 | 62.1 KB | 127.9 KB |
+| `rio_xml` | 1.05 | | 3.7 KB | |
+
+In memory, a larger input buffer gains nothing and the name cache is worth
+about 40 %. Every read of a `tokio::fs::File` is a round trip to another
+thread, so there a larger buffer pays. `cargo bench --bench comparison` has a
+row for both ends: there the default takes 8 to 16 % less time than `rio_xml`
+with 2.4 times its peak heap, and the 512-byte budget 26 to 31 % more time
+with 16 % less heap.
+
+### What the budget does not cover
+
+The budget is not a cap on the reader's heap. These parts depend on the
+document and come on top of it:
+
+| Memory | Limit |
+| --- | --- |
+| An XML event (tag, text, comment, DOCTYPE) longer than the input buffer, which grows by doubling to hold it and returns to its planned size once two reads in a row no longer need more | `with_state_limits`, 128 KiB per event by default |
+| The decoded attributes of the current start tag | the same event limit, after entity expansion |
+| Literal text and XML literals being collected | `with_state_limits`, 1 MiB per literal by default; exclusive canonicalization needs further copies |
+| State of the open elements: names, subjects, predicates, contexts, namespace declarations, triple terms | `with_max_depth`, 64 elements by default, each within the event limit |
+| Entity declarations | 1 MiB of expanded text per document, fixed |
+| All `rdf:ID` values seen | their bytes: the document byte budget; the set itself adds 80 bytes or more per ID, which are not counted |
+| Up to four scheduled results, four language contexts, the last datatype | fixed counts, each within the event limit |
+| Constant terms and the configured scope and base | constant, under 1 KiB |
+
+Growing a buffer can briefly hold the old and the new allocation. The source
+has its own memory: `tokio::fs::File` buffers as much as the reader asks for,
+which doubles the cost of the input buffer. Returned triples belong to the
+caller.
+
+On the benchmark document, everything outside the budget takes about 2.6 KB.
+
+### Many files
+
+`RdfXmlReader::into_buffers` drops the source and all state of its document
+and returns its `ReaderBuffers`; `RdfXmlReader::with_buffers` reads another
+document in them. Expanded names are kept, and reused where the next document
+binds the prefix to the same namespace. Nothing else carries over, also when
+the earlier document failed or was abandoned. `Config::with_length_hint`
+passes a file's expected length: a small file then gets a buffer of its own
+size and a large one the full budget at once. A wrong hint changes no result.
+
+```rust
+use rdf_xml_codec::{Config, Error, RdfXmlReader, ReaderBuffers};
+use tokio::fs::File;
+
+async fn count(files: Vec<(File, u64)>, config: &Config) -> Result<usize, Error> {
+    let mut buffers = ReaderBuffers::new();
+    let mut triples = 0;
+    for (file, length) in files {
+        let config = config.clone().with_length_hint(length);
+        let mut reader = RdfXmlReader::with_buffers(file, config, buffers);
+        while reader.next_triple().await?.is_some() {
+            triples += 1;
+        }
+        buffers = reader.into_buffers();
+    }
+    Ok(triples)
+}
+```
+
+Reuse lowers the cost of opening a reader, up
+to the first triple, from 4.1 to 2.6 µs and from 48 to 21 allocations, and the
+time for a whole document of 1 to 8 KB in memory by about 13 %.
+`cargo bench --bench many_files` reads 10 000 such files, and the same files
+with one of 255 MB (best of 5, AMD EPYC 7763, milliseconds):
+
+| | 10 000 tiny, 1 worker | 4 workers | With the huge file, 1 worker | 4 workers |
+| --- | ---: | ---: | ---: | ---: |
+| New reader per file | 1284 | 466 | 4969 | 3843 |
+| Reused buffers | 1208 | 436 | 4738 | 3914 |
+| Reused, 64 KiB budget | 1095 | 404 | 3357 | 2578 |
+| Reused, 64 KiB budget, length hint | 1096 | 407 | 3308 | 2589 |
+| The same, tiny files through one `tokio::fs::read` | 722 | 308 | 2934 | 2501 |
+| `rio_xml`, blocking `std::fs` | 500 | 384 | 3016 | 2895 |
+
+With one worker, `rio_xml` reads tiny files faster, because it blocks its
+thread where `tokio::fs` hands each call to another one. Reading a file that
+is known to be small with one `tokio::fs::read`, and parsing it from memory,
+saves most of those calls. The hint saves memory rather than time; it is not
+worth an extra `metadata` call per file.
 
 ## Standards and conformance targets
 

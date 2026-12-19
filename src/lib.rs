@@ -12,6 +12,8 @@ const ITS: &str = "http://www.w3.org/2005/11/its";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
 mod attributes;
+mod budget;
+mod buffers;
 mod config;
 mod context;
 mod datatype;
@@ -31,6 +33,8 @@ mod writer;
 mod xml_literal;
 mod xml_name;
 
+pub use budget::{MemoryBudget, MemoryBudgetError};
+pub use buffers::ReaderBuffers;
 pub use config::{Config, Syntax, XmlLiteralMode};
 pub use error::Error;
 pub use reader::RdfXmlReader;

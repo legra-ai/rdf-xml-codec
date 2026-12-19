@@ -36,9 +36,14 @@ rio_xml = "0.8.6"
 sophia_api = "0.10.0"
 sophia_iri = "0.10.0"
 sophia_xml = "0.10.0"
-tokio = { version = "1", features = ["io-util", "rt", "macros"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt"] }
 
 [[bench]]
 name = "comparison"
 path = "benches/comparison/main.rs"
+harness = false
+
+[[bench]]
+name = "many_files"
+path = "benches/many_files/main.rs"
 harness = false

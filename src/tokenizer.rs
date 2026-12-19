@@ -23,6 +23,7 @@ use self::input::Input;
 use self::open_names::OpenNames;
 use self::scan::{MAX_SCANNED_EVENT, Scan, Scanner, Token};
 use crate::Error;
+use crate::budget::MemoryPlan;
 use crate::terms::xml_whitespace;
 
 const BYTE_ORDER_MARK: &str = "\u{FEFF}";
@@ -52,24 +53,41 @@ pub(crate) struct Tokenizer<R> {
     max_event_bytes: usize,
 }
 
+/// The allocations a tokenizer leaves for the next one, all empty.
+#[derive(Default)]
+pub(crate) struct TokenizerBuffers {
+    // bounded: at most the input share of the memory budget it came from.
+    input: Vec<u8>,
+    open: OpenNames,
+}
+
 impl<R> Tokenizer<R> {
     /// Reads at most `max_bytes` document bytes and `max_event_bytes` per
-    /// event, buffering `capacity` bytes ahead. No event exceeds
+    /// event, buffering ahead as `memory` plans. No event exceeds
     /// [`MAX_SCANNED_EVENT`], whatever the budget.
     pub(crate) fn new(
         source: R,
-        capacity: usize,
+        memory: MemoryPlan,
         max_bytes: usize,
         max_event_bytes: usize,
+        buffers: TokenizerBuffers,
     ) -> Self {
         Self {
-            input: Input::new(source, capacity, max_bytes as u64),
+            input: Input::new(source, memory, max_bytes as u64, buffers.input),
             scanner: Scanner::new(),
-            open: OpenNames::default(),
+            open: buffers.open,
             step: Step::Begin,
             lent: 0,
             max_bytes,
             max_event_bytes: max_event_bytes.min(MAX_SCANNED_EVENT),
+        }
+    }
+
+    /// The emptied allocations, for another document.
+    pub(crate) fn into_buffers(self) -> TokenizerBuffers {
+        TokenizerBuffers {
+            input: self.input.into_buffer(),
+            open: self.open.emptied(),
         }
     }
 

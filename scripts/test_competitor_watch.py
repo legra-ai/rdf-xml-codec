@@ -26,6 +26,7 @@ def main() -> None:
     faster_only = "read\trival\tcompetitor\t500\t2000\n"
     better_both = "read\trival\tcompetitor\t500\t500\n"
     within_margin = "read\trival\tcompetitor\t950\t950\n"
+    small_variant = "read\tours-small\tvariant\t2000\t100\n"
     checks = {
         "a competitor better on one metric is no loss": (verdict(ours + faster_only), 0),
         "a competitor better on both metrics is a loss": (verdict(ours + better_both), 1),
@@ -34,7 +35,13 @@ def main() -> None:
             verdict(ours + faster_only, "--metric", "speed"),
             1,
         ),
+        "a variant does not excuse the default configuration": (
+            verdict(ours + small_variant + better_both),
+            1,
+        ),
+        "a variant is no competitor": (verdict(ours + small_variant + faster_only), 0),
         "results without competitors are an error": (verdict(ours), 2),
+        "a variant alone is no competitor result": (verdict(ours + small_variant), 2),
     }
     for name, (actual, expected) in checks.items():
         if actual != expected:

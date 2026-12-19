@@ -13,13 +13,16 @@ use std::task::{Context, Poll, ready};
 use tokio::io::{AsyncRead, ReadBuf};
 
 use crate::Error;
+use crate::budget::MemoryPlan;
 
 /// Buffers a source and reads at most `max_bytes + 1` bytes from it, so an
 /// oversized document is detected. The window holds the unread text of the
-/// current event; the buffer grows only to hold one event and one read.
+/// current event. The buffer grows to its planned maximum while reads keep
+/// filling it, and beyond that only to hold a longer event. It returns to
+/// its planned size at the second fill in a row that no longer needs more.
 pub(super) struct Input<R> {
     inner: R,
-    // bounded: grows only to hold one XML event and one read, capped by
+    // bounded: its planned size or one XML event and one read, capped by
     // the event budget.
     bytes: Vec<u8>,
     /// The window starts here.
@@ -27,8 +30,12 @@ pub(super) struct Input<R> {
     /// `bytes[..checked]` is valid UTF-8; the bytes after it end in an
     /// incomplete character that the next read completes.
     checked: usize,
-    /// Bytes read per fill once the buffer has room.
+    /// The buffer's planned size now.
     capacity: usize,
+    /// The planned size up to which full reads double `capacity`.
+    max_capacity: usize,
+    /// Whether an event needed more than the planned size at the last fill.
+    overgrown: bool,
     exhausted: bool,
     /// Invalid UTF-8 that ends the text, reported when an event reaches it.
     invalid: Option<Utf8Error>,
@@ -37,19 +44,30 @@ pub(super) struct Input<R> {
 }
 
 impl<R> Input<R> {
-    /// Reads up to `capacity` bytes at a time; the buffer is allocated by
-    /// the first read.
-    pub(super) const fn new(inner: R, capacity: usize, max_bytes: u64) -> Self {
+    /// Reads into `buffer`, which is empty; unless it has room already, the
+    /// first read allocates it. It keeps no more than `memory` plans.
+    pub(super) fn new(inner: R, memory: MemoryPlan, max_bytes: u64, mut buffer: Vec<u8>) -> Self {
+        buffer.shrink_to(memory.max_input);
         Self {
             inner,
-            bytes: Vec::new(),
+            // A larger buffer left by an earlier document is used in full.
+            capacity: memory.first_input.max(buffer.capacity()),
+            max_capacity: memory.max_input,
+            overgrown: false,
+            bytes: buffer,
             start: 0,
             checked: 0,
-            capacity,
             exhausted: false,
             invalid: None,
             unread: max_bytes.saturating_add(1),
         }
+    }
+
+    /// The emptied buffer, no larger than its planned size.
+    pub(super) fn into_buffer(mut self) -> Vec<u8> {
+        self.bytes.clear();
+        self.bytes.shrink_to(self.capacity);
+        self.bytes
     }
 
     /// The buffered text not yet consumed.
@@ -79,7 +97,9 @@ impl<R> Input<R> {
     }
 
     /// Moves the unconsumed bytes to the front of the buffer and makes
-    /// room for one read; the buffer grows only when an event fills it.
+    /// room for one read. A buffer beyond its planned size survives one fill
+    /// that does not need it, so that long events with little between them
+    /// do not reallocate it each time.
     fn make_room(&mut self) {
         if self.start > 0 {
             self.bytes.copy_within(self.start.., 0);
@@ -87,9 +107,14 @@ impl<R> Input<R> {
             self.checked -= self.start;
             self.start = 0;
         }
+        let overgrown = self.bytes.len() >= self.capacity;
+        if !overgrown && !self.overgrown && self.bytes.capacity() > self.capacity {
+            self.bytes.shrink_to(self.capacity);
+        }
+        self.overgrown = overgrown;
         let wanted = self.capacity.max(self.bytes.len() + 1);
         if self.bytes.capacity() < wanted {
-            // Grows to one read first, then by the unread event's length.
+            // Grows to its planned size, then by the unread event's length.
             self.bytes
                 .reserve_exact(wanted.max(2 * self.bytes.len()) - self.bytes.len());
         }
@@ -135,6 +160,10 @@ impl<R: AsyncRead + Unpin> Input<R> {
         // SAFETY: the source initialized the first `count` spare bytes.
         unsafe { self.bytes.set_len(self.bytes.len() + count) };
         self.unread -= count as u64;
+        if count == room && self.capacity < self.max_capacity {
+            // The source may have had more to give.
+            self.capacity = (2 * self.capacity).min(self.max_capacity);
+        }
         if count == 0 {
             self.exhausted = true;
         }

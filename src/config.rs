@@ -4,6 +4,8 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 
+use crate::budget::{MemoryBudget, MemoryPlan};
+
 /// RDF/XML grammar selected for an input document.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Syntax {
@@ -33,6 +35,8 @@ pub struct Config {
     pub(crate) max_depth: usize,
     pub(crate) syntax: Syntax,
     pub(crate) xml_literals: XmlLiteralMode,
+    memory: MemoryBudget,
+    length_hint: Option<u64>,
 }
 
 impl Config {
@@ -46,6 +50,8 @@ impl Config {
             max_depth: 64,
             syntax: Syntax::Rdf12,
             xml_literals: XmlLiteralMode::PreserveNamespaces,
+            memory: MemoryBudget::DEFAULT,
+            length_hint: None,
         }
     }
     /// Select the grammar. By default RDF 1.2 extension rules apply.
@@ -76,5 +82,28 @@ impl Config {
     pub const fn with_max_depth(mut self, max_depth: NonZeroUsize) -> Self {
         self.max_depth = max_depth.get();
         self
+    }
+
+    /// Set the budget of the input buffer and the name cache. It changes
+    /// speed and memory, never which triples are read or when a triple is
+    /// returned; [`MemoryBudget`] says what it covers.
+    pub const fn with_memory_budget(mut self, budget: MemoryBudget) -> Self {
+        self.memory = budget;
+        self
+    }
+
+    /// Tell the reader how many bytes the source is expected to deliver,
+    /// such as a file's length. The first input buffer is then no larger
+    /// than the source needs, and within the memory budget large enough to
+    /// read it at once. A wrong hint costs only speed or memory within the
+    /// budget: it neither ends nor limits the document.
+    pub const fn with_length_hint(mut self, bytes: u64) -> Self {
+        self.length_hint = Some(bytes);
+        self
+    }
+
+    /// The division of the memory budget for this document.
+    pub(crate) const fn memory_plan(&self) -> MemoryPlan {
+        self.memory.plan(self.length_hint)
     }
 }

@@ -2,8 +2,9 @@
 """Decide whether any competitor beats this crate in the comparison benchmark.
 
 Each benchmark run writes a TSV file (path from `BENCH_RESULTS`) with the
-header `operation	subject	side	nanos	peak_bytes`, where `side` is `ours` or
-`competitor`. This script takes the median of every (operation, subject)
+header `operation	subject	side	nanos	peak_bytes`, where `side` is `ours`,
+`competitor` or `variant` (this crate in another configuration, which is
+reported but never judged, so no operation is won by mixing configurations). This script takes the median of every (operation, subject)
 over all runs, compares each competitor against our best subject for the
 same operation, and exits 1 with a Markdown report when a competitor wins.
 
@@ -63,6 +64,7 @@ class Verdict:
         self.factor = 1.0 - margin
         self.rows: list[str] = []
         self.losses = 0
+        self.judged = 0
 
     def judge(self, operation: str, subjects: dict[str, Sample]) -> None:
         ours = {name: s for name, s in subjects.items() if s.side == "ours"}
@@ -73,6 +75,13 @@ class Verdict:
         for name, sample in sorted(subjects.items()):
             if sample.side == "ours":
                 continue
+            if sample.side == "variant":
+                self.rows.append(
+                    f"| {operation} | {name} | {sample.nanos_median() / 1e6:.2f} | "
+                    f"{best_time / 1e6:.2f} | {sample.peak_median() / 2**20:.2f} | "
+                    f"{best_peak / 2**20:.2f} | not judged |"
+                )
+                continue
             faster = sample.nanos_median() < best_time * self.factor
             smaller = sample.peak_median() < best_peak * self.factor
             lost = {
@@ -81,6 +90,7 @@ class Verdict:
                 "memory": smaller,
             }[self.metric]
             self.losses += lost
+            self.judged += 1
             self.rows.append(
                 f"| {operation} | {name} | {sample.nanos_median() / 1e6:.2f} | "
                 f"{best_time / 1e6:.2f} | {sample.peak_median() / 2**20:.2f} | "
@@ -111,7 +121,7 @@ def main() -> int:
     verdict = Verdict(args.metric, args.margin)
     for operation, subjects in sorted(board.operations().items()):
         verdict.judge(operation, subjects)
-    if not verdict.rows:
+    if not verdict.judged:
         print("no competitor rows found", file=sys.stderr)
         return 2
     args.report.write_text(verdict.report(len(args.results)))

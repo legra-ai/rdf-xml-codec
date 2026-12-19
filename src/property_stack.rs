@@ -31,6 +31,17 @@ impl PropertyStack {
         }
     }
 
+    /// Entries whose allocation is worth keeping for another document.
+    pub(crate) const KEPT_ENTRIES: usize = 4;
+
+    /// No entries, in this allocation unless it grew large.
+    pub(crate) fn emptied(mut self) -> Self {
+        self.entries.clear();
+        self.entries.shrink_to(Self::KEPT_ENTRIES);
+        self.open = 0;
+        self
+    }
+
     /// Open the entry of a new innermost property element, reusing a
     /// closed entry when one is left at this depth.
     #[inline]
