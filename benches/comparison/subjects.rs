@@ -2,6 +2,7 @@
 
 use std::hint::black_box;
 
+use rdf_xml_codec::MemoryBudget;
 use tokio::runtime::Runtime;
 
 use crate::readers::Readers;
@@ -11,8 +12,10 @@ use crate::writers::Writers;
 /// Which implementation a subject runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Side {
-    /// This crate.
+    /// This crate as configured by default.
     Ours,
+    /// This crate configured otherwise: reported, never judged.
+    Variant,
     /// A competitor crate.
     Competitor,
 }
@@ -22,6 +25,7 @@ impl Side {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ours => "ours",
+            Self::Variant => "variant",
             Self::Competitor => "competitor",
         }
     }
@@ -60,6 +64,8 @@ pub enum Subject {
 pub enum Crate {
     /// `rdf-xml-codec`.
     Ours,
+    /// `rdf-xml-codec` with the smallest memory budget.
+    OursMinimum,
     /// `oxrdfxml`.
     Oxrdfxml,
     /// `oxixml-rdfxml`.
@@ -76,6 +82,7 @@ impl Crate {
     fn label(self) -> &'static str {
         match self {
             Self::Ours => "rdf-xml-codec",
+            Self::OursMinimum => "rdf-xml-codec, 512 B",
             Self::Oxrdfxml => "oxrdfxml",
             Self::Oxixml => "oxixml-rdfxml",
             Self::Rio => "rio_xml",
@@ -97,8 +104,9 @@ pub struct Bench<'a> {
 
 impl Subject {
     /// Every subject, in report order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Read(Crate::Ours),
+        Self::Read(Crate::OursMinimum),
         Self::Read(Crate::Oxrdfxml),
         Self::Read(Crate::Oxixml),
         Self::Read(Crate::Rio),
@@ -126,10 +134,10 @@ impl Subject {
 
     /// Ours or a competitor.
     pub fn side(self) -> Side {
-        if self.krate() == Crate::Ours {
-            Side::Ours
-        } else {
-            Side::Competitor
+        match self.krate() {
+            Crate::Ours => Side::Ours,
+            Crate::OursMinimum => Side::Variant,
+            _ => Side::Competitor,
         }
     }
 
@@ -159,6 +167,7 @@ impl Subject {
             Crate::Oxixml => writers.oxixml(bench.runtime, sink),
             Crate::Rio => writers.rio(sink),
             Crate::Sophia => writers.sophia(sink),
+            Crate::OursMinimum => unreachable!("the memory budget is the reader's"),
             Crate::RdfRs => unreachable!("rdf-writer-rdfxml re-exports oxrdfxml"),
         }
     }
@@ -166,7 +175,12 @@ impl Subject {
     fn read(krate: Crate, readers: &Readers<'_>) -> usize {
         let mut count = 0_usize;
         match krate {
-            Crate::Ours => readers.ours(|triple| Self::tally(&mut count, triple)),
+            Crate::Ours => readers.ours(MemoryBudget::default(), |triple| {
+                Self::tally(&mut count, triple);
+            }),
+            Crate::OursMinimum => readers.ours(MemoryBudget::MINIMUM, |triple| {
+                Self::tally(&mut count, triple);
+            }),
             Crate::Oxrdfxml => readers.oxrdfxml(|triple| Self::tally(&mut count, triple)),
             Crate::Oxixml => readers.oxixml(|triple| Self::tally(&mut count, triple)),
             Crate::Sophia => readers.sophia(|triple| Self::tally(&mut count, triple)),

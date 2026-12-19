@@ -77,6 +77,16 @@ impl ExpandedName {
         self.rdf.then(|| &self.iri.as_str()[RDF.len()..])
     }
 
+    /// Whether `local` in `namespace` expands to this name.
+    pub(crate) fn is_expansion(&self, namespace: &str, local: &str) -> bool {
+        self.iri.as_str().strip_prefix(namespace) == Some(local)
+    }
+
+    /// The length of the expanded IRI.
+    pub(crate) fn len(&self) -> usize {
+        self.iri.as_str().len()
+    }
+
     fn local_start(&self) -> usize {
         self.local_start as usize
     }

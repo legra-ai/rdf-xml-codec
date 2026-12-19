@@ -12,7 +12,7 @@ use crate::frame::{Frame, Node};
 use crate::language_contexts::LanguageContexts;
 use crate::local_entities::LocalEntities;
 use crate::property_stack::PropertyStack;
-use crate::scopes::NamespaceScopes;
+use crate::scopes::{NamespaceScopes, ScopeBuffers};
 use crate::terms::{IdRegistry, check_text, checked_content, xml_whitespace};
 use crate::vocabulary::Vocabulary;
 use crate::{Config, Error};
@@ -42,13 +42,43 @@ pub(crate) struct Document {
     languages: LanguageContexts,
 }
 
+/// The allocations that one document leaves for the next: empty but for the
+/// constant vocabulary and the names its scopes remember.
+pub(crate) struct DocumentBuffers {
+    // bounded: empty, with room for `KEPT_FRAMES`.
+    frames: Vec<Frame>,
+    scopes: ScopeBuffers,
+    rdf: Vocabulary,
+    properties: PropertyStack,
+}
+
+impl DocumentBuffers {
+    /// Open elements whose allocation is worth keeping.
+    const KEPT_FRAMES: usize = 16;
+}
+
+impl Default for DocumentBuffers {
+    fn default() -> Self {
+        Self {
+            frames: Vec::new(),
+            scopes: ScopeBuffers::default(),
+            rdf: Vocabulary::new(),
+            properties: PropertyStack::new(),
+        }
+    }
+}
+
 impl Document {
-    pub(crate) fn new(config: Config) -> Self {
+    pub(crate) fn new(config: Config, buffers: DocumentBuffers) -> Self {
         let ids = IdRegistry::new(config.max_bytes.get());
-        let scopes = NamespaceScopes::new(&config.base);
+        let scopes = NamespaceScopes::new(
+            &config.base,
+            config.memory_plan().name_cache,
+            buffers.scopes,
+        );
         Self {
             config,
-            frames: Vec::new(),
+            frames: buffers.frames,
             root_found: false,
             anonymous_nodes: 0,
             ids,
@@ -57,10 +87,24 @@ impl Document {
             doctype_seen: false,
             entities: LocalEntities::default(),
             output: Output::default(),
-            rdf: Vocabulary::new(),
+            rdf: buffers.rdf,
             datatypes: LastDatatype::default(),
-            properties: PropertyStack::new(),
+            properties: buffers.properties,
             languages: LanguageContexts::default(),
+        }
+    }
+
+    /// The emptied allocations, for another document; every part that
+    /// describes this document is dropped.
+    pub(crate) fn into_buffers(self) -> DocumentBuffers {
+        let mut frames = self.frames;
+        frames.clear();
+        frames.shrink_to(DocumentBuffers::KEPT_FRAMES);
+        DocumentBuffers {
+            frames,
+            scopes: self.scopes.into_buffers(),
+            rdf: self.rdf,
+            properties: self.properties.emptied(),
         }
     }
 
@@ -264,5 +308,23 @@ impl Document {
             _ if xml_whitespace(text) => Ok(()),
             _ => Err(Error::Syntax("unexpected text outside a property")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DocumentBuffers, Frame};
+    use crate::frame::Property;
+    use crate::property_stack::PropertyStack;
+    use crate::scopes::{ScopeBuffers, Scoped};
+
+    #[test]
+    fn retained_element_state_is_small() {
+        let bytes = DocumentBuffers::KEPT_FRAMES * size_of::<Frame>()
+            + PropertyStack::KEPT_ENTRIES * size_of::<Property>()
+            + ScopeBuffers::KEPT_DECLARATIONS * size_of::<Scoped>();
+        // `ReaderBuffers` documents 5 KiB, of which names and constant
+        // terms take less than 1 KiB.
+        assert!(bytes <= 4 * 1024, "{bytes} bytes");
     }
 }

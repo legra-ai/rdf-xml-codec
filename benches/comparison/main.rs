@@ -6,6 +6,9 @@
 //! smoke corpus once. Every subject must produce equivalent output: readers
 //! the same triple count, writers documents that read back to it.
 //!
+//! The `512 B` reader row is this crate with its smallest memory budget. The
+//! competitor watch lists it but judges only the default configuration.
+//!
 //! Not compared: `rdftk_io` (its reader drops nested typed nodes and rejects
 //! multi-record documents; its writer scans the whole graph per subject, so
 //! the corpus takes minutes), and `rdf-writer-rdfxml` (re-exports the
@@ -17,6 +20,7 @@
 //!   a profiler and skips everything else.
 //! * `BENCH_REPEATS=<count>` sets how often `BENCH_SUBJECT` repeats (default 50).
 
+mod allocator;
 mod corpus;
 mod measure;
 mod readers;
@@ -26,7 +30,7 @@ mod sink;
 mod subjects;
 mod writers;
 
-use measure::PeakAllocator;
+use allocator::PeakAllocator;
 
 #[global_allocator]
 static ALLOCATOR: PeakAllocator = PeakAllocator::new();

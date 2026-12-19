@@ -10,6 +10,19 @@ pub(super) struct OpenNames {
 }
 
 impl OpenNames {
+    /// Name bytes and open elements whose allocations are worth keeping.
+    const KEPT_BYTES: usize = 256;
+    const KEPT_ELEMENTS: usize = 16;
+
+    /// No open names, in these allocations unless they grew large.
+    pub(super) fn emptied(mut self) -> Self {
+        self.names.clear();
+        self.names.shrink_to(Self::KEPT_BYTES);
+        self.starts.clear();
+        self.starts.shrink_to(Self::KEPT_ELEMENTS);
+        self
+    }
+
     pub(super) fn push(&mut self, name: &str) {
         self.starts.push(self.names.len());
         self.names.push_str(name);

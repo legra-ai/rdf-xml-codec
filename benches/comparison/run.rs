@@ -6,8 +6,9 @@ use std::path::PathBuf;
 
 use tokio::runtime::{Builder, Runtime};
 
+use crate::allocator::PeakAllocator;
 use crate::corpus::Corpus;
-use crate::measure::{Measurement, PeakAllocator};
+use crate::measure::Measurement;
 use crate::readers::Readers;
 use crate::sink::Sink;
 use crate::subjects::{Bench, Operation, Subject};

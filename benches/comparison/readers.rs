@@ -9,7 +9,7 @@ use futures::StreamExt as _;
 use oxiri::Iri as RioIri;
 use rdf_reader_rdfxml::RdfxmlReader;
 use rdf_structural_model::Triple;
-use rdf_xml_codec::RdfXmlReader;
+use rdf_xml_codec::{MemoryBudget, RdfXmlReader};
 use rio_api::parser::TriplesParser as _;
 use sophia_api::parser::TripleParser as _;
 use sophia_api::source::TripleSource as _;
@@ -35,9 +35,9 @@ impl<'a> Readers<'a> {
         Self { corpus, runtime }
     }
 
-    /// Our async pull reader.
-    pub fn ours(&self, mut on: impl FnMut(Triple)) {
-        let config = self.corpus.config();
+    /// Our async pull reader with a memory budget.
+    pub fn ours(&self, budget: MemoryBudget, mut on: impl FnMut(Triple)) {
+        let config = self.corpus.config().with_memory_budget(budget);
         self.runtime.block_on(async {
             let mut reader = RdfXmlReader::new(self.corpus.text(), config);
             while let Some(triple) = reader.next_triple().await.expect("valid RDF/XML") {

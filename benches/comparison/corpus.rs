@@ -55,7 +55,8 @@ impl Corpus {
         )
     }
 
-    fn generate(records: usize) -> Vec<u8> {
+    /// The catalogue document of `records` products.
+    pub fn generate(records: usize) -> Vec<u8> {
         let mut xml = String::from(concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
             "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"\n",

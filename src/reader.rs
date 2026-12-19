@@ -9,12 +9,9 @@ use self::next_triple::NextTriple;
 
 use crate::document::{Document, Progress};
 use crate::tokenizer::Tokenizer;
-use crate::{Config, Error};
+use crate::{Config, Error, ReaderBuffers};
 
 mod next_triple;
-
-/// The source may read ahead by at most one read of this size.
-const READ_AHEAD_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum State {
@@ -28,7 +25,8 @@ enum State {
 /// The input budget includes all XML bytes. The tokenizer and decoded literal
 /// each have separate budgets, defaulting to 128 KiB and 1 MiB respectively.
 /// The element stack is bounded by the configured depth, defaulting to 64.
-/// The source may read ahead by one 4 KiB read. The reader reads the next
+/// The configured memory budget sizes the input buffer, 4 KiB by default, and
+/// with it how far the source is read ahead. The reader reads the next
 /// XML event only when the caller pulls and no completed triple is pending,
 /// so a caller that stops pulling stops reading.
 ///
@@ -50,15 +48,22 @@ pub struct RdfXmlReader<R> {
 
 impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     pub fn new(source: R, config: Config) -> Self {
+        Self::with_buffers(source, config, ReaderBuffers::new())
+    }
+
+    /// Read `source` in the buffers of an earlier reader, which
+    /// [`RdfXmlReader::into_buffers`] returned.
+    pub fn with_buffers(source: R, config: Config, buffers: ReaderBuffers) -> Self {
         let source = Tokenizer::new(
             source,
-            READ_AHEAD_BYTES,
+            config.memory_plan(),
             config.max_bytes.get(),
             config.max_event_bytes,
+            buffers.tokenizer,
         );
         Self {
             source,
-            document: Document::new(config),
+            document: Document::new(config, buffers.document),
             state: State::Reading,
             reading: false,
         }
@@ -70,6 +75,15 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     /// caller; only a shortfall reads the next XML event.
     pub fn next_triple(&mut self) -> impl Future<Output = Result<Option<Triple>, Error>> + '_ {
         NextTriple::new(self)
+    }
+
+    /// Drop the source and all state of its document, finished or not, and
+    /// keep the buffers for another document.
+    pub fn into_buffers(self) -> ReaderBuffers {
+        ReaderBuffers {
+            tokenizer: self.source.into_buffers(),
+            document: self.document.into_buffers(),
+        }
     }
 
     /// The next result reachable from the input already buffered, or

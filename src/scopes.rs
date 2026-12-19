@@ -45,18 +45,57 @@ pub(crate) struct NamespaceScopes {
     /// shared by the document context.
     base: Arc<Iri<String>>,
     names: NameCache,
+    /// Whether `names` may hold names of a document element that is closed
+    /// or not yet open, possibly of an earlier document. The next start tag
+    /// forgets those that its bindings expand differently.
+    names_unverified: bool,
 }
 
-impl NamespaceScopes {
-    /// Relative namespace names resolve against the document `base`.
-    pub(crate) fn new(base: &Iri<String>) -> Self {
+/// The allocations that the scopes of one document leave for the next.
+pub(crate) struct ScopeBuffers {
+    // bounded: the predeclared binding, and room for `KEPT_DECLARATIONS`.
+    declarations: Vec<Scoped>,
+    names: NameCache,
+}
+
+impl ScopeBuffers {
+    /// The binding of the `xml` prefix, which every document starts with.
+    const PREDECLARED: usize = 1;
+    pub(crate) const KEPT_DECLARATIONS: usize = 16;
+}
+
+impl Default for ScopeBuffers {
+    fn default() -> Self {
         let xml = PrefixLabel::try_new("xml".to_owned()).expect("xml is an NCName");
         let namespace = IriRef::parse_owned(XML.to_owned()).expect("the XML namespace is an IRI");
         Self {
             declarations: vec![Scoped::new(0, xml, Some(namespace))],
+            names: NameCache::default(),
+        }
+    }
+}
+
+impl NamespaceScopes {
+    /// Relative namespace names resolve against the document `base`; the
+    /// name cache holds at most `name_cache` bytes.
+    pub(crate) fn new(base: &Iri<String>, name_cache: usize, buffers: ScopeBuffers) -> Self {
+        Self {
+            declarations: buffers.declarations,
             depth: 0,
             base: Arc::new(fragment_free(base).expect("an IRI without its fragment is an IRI")),
-            names: NameCache::default(),
+            names: buffers.names.limited(name_cache),
+            names_unverified: true,
+        }
+    }
+
+    /// The allocations and remembered names, for another document.
+    pub(crate) fn into_buffers(self) -> ScopeBuffers {
+        let mut declarations = self.declarations;
+        declarations.truncate(ScopeBuffers::PREDECLARED);
+        declarations.shrink_to(ScopeBuffers::KEPT_DECLARATIONS);
+        ScopeBuffers {
+            declarations,
+            names: self.names,
         }
     }
 
@@ -76,22 +115,46 @@ impl NamespaceScopes {
         // attributes avoids decoding them a second time.
         let raw = element.attributes_raw().as_bytes();
         if !memchr::memchr_iter(b'x', raw).any(|at| raw[at..].starts_with(b"xmlns")) {
+            if self.names_unverified {
+                self.verify_names();
+            }
             return Ok(());
         }
+        let outer = self.declarations.len();
         for attr in element.attributes() {
             let attr = attr.map_err(|_| Error::Syntax("invalid attribute"))?;
             let Some(prefix) = attr.key.as_namespace_binding() else {
                 continue;
             };
             let declaration = NamespaceDeclaration::parse(prefix, &attr, entities)?;
-            self.names.clear();
             self.declarations.push(Scoped::new(
                 self.depth,
                 declaration.label,
                 declaration.namespace,
             ));
         }
+        if self.names_unverified {
+            self.verify_names();
+        } else if self.declarations.len() > outer {
+            self.names.clear();
+        }
         Ok(())
+    }
+
+    /// Forget the remembered names that the current bindings expand
+    /// differently.
+    #[inline(never)]
+    fn verify_names(&mut self) {
+        self.names_unverified = false;
+        let declarations = &self.declarations;
+        self.names.retain(|prefix, local, name| {
+            declarations
+                .iter()
+                .rfind(|scoped| scoped.label().as_str() == prefix)
+                .filter(|scoped| scoped.is_absolute())
+                .and_then(Scoped::namespace)
+                .is_some_and(|namespace| name.is_expansion(namespace, local))
+        });
     }
 
     /// Leave the innermost open element.
@@ -102,7 +165,13 @@ impl NamespaceScopes {
             .is_some_and(|scoped| self.depth > 0 && scoped.depth == self.depth)
         {
             self.declarations.pop();
-            self.names.clear();
+            if self.depth == 1 {
+                // No further name of this document uses the cache; the
+                // next document may.
+                self.names_unverified = true;
+            } else {
+                self.names.clear();
+            }
         }
         self.depth = self.depth.saturating_sub(1);
     }
@@ -169,7 +238,7 @@ impl NamespaceScopes {
             && !qualified.is_xml_reserved()
             && self.declarations[declaration].is_absolute()
         {
-            self.names.insert(name.into_inner(), expanded.clone());
+            self.names.insert(name.into_inner(), &expanded);
         }
         Ok(expanded)
     }
@@ -204,7 +273,7 @@ impl NamespaceScopes {
             return Ok(AttributeName::Qualified(Cow::Owned(expanded)));
         }
         Ok(AttributeName::Qualified(
-            match self.names.insert(key.into_inner(), expanded.clone()) {
+            match self.names.insert(key.into_inner(), &expanded) {
                 Some(index) => Cow::Borrowed(self.names.at(index)),
                 None => Cow::Owned(expanded),
             },
