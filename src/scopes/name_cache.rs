@@ -10,8 +10,8 @@ const CAPACITY: usize = 32;
 ///
 /// An entry is keyed by the name as written: while the bindings are
 /// unchanged, the same prefixed name always has the same expansion. Every
-/// change to the in-scope bindings inside a document clears the cache. A lookup compares a
-/// hash of the written name before its bytes.
+/// change to the in-scope bindings inside a document clears the cache. A
+/// lookup compares a hash of the written name before its bytes.
 #[derive(Default)]
 pub(super) struct NameCache {
     // bounded: at most CAPACITY entries and `max_bytes`; a full cache stops
