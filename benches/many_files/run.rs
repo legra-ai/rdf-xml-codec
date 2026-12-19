@@ -1,10 +1,9 @@
 //! One benchmark invocation.
 
-use std::path::Path;
 use std::time::Instant;
 
-use crate::allocator::PeakAllocator;
-use crate::files::Files;
+use crate::PeakAllocator;
+use crate::files::{Document, Files};
 use crate::setup::Setup;
 use crate::subjects::Subject;
 
@@ -51,17 +50,14 @@ impl Run {
         Setup::new(self.setup_repeats).report(allocator);
     }
 
-    fn describe(set: &str, files: &[&Path]) {
-        let bytes: u64 = files
-            .iter()
-            .map(|path| path.metadata().expect("a generated file").len())
-            .sum();
+    fn describe(set: &str, files: &[&Document]) {
+        let bytes: u64 = files.iter().map(|file| file.length).sum();
         println!("{set}: {} files, {bytes} bytes", files.len());
     }
 
     /// Reads `files` with every subject in turn, so that a change in the
     /// machine's speed meets all of them alike.
-    fn compare(&self, allocator: &PeakAllocator, set: &str, files: &[&Path], workers: usize) {
+    fn compare(&self, allocator: &PeakAllocator, set: &str, files: &[&Document], workers: usize) {
         let mut best = [f64::INFINITY; Subject::ALL.len()];
         let mut peak = [0; Subject::ALL.len()];
         let mut expected = None;

@@ -18,8 +18,8 @@ use crate::budget::MemoryPlan;
 /// Buffers a source and reads at most `max_bytes + 1` bytes from it, so an
 /// oversized document is detected. The window holds the unread text of the
 /// current event. The buffer grows to its planned maximum while reads keep
-/// filling it, and beyond that only to hold one longer event, after which it
-/// returns to its planned size.
+/// filling it, and beyond that only to hold a longer event. It returns to
+/// its planned size at the second fill in a row that no longer needs more.
 pub(super) struct Input<R> {
     inner: R,
     // bounded: its planned size or one XML event and one read, capped by
@@ -34,6 +34,8 @@ pub(super) struct Input<R> {
     capacity: usize,
     /// The planned size up to which full reads double `capacity`.
     max_capacity: usize,
+    /// Whether an event needed more than the planned size at the last fill.
+    overgrown: bool,
     exhausted: bool,
     /// Invalid UTF-8 that ends the text, reported when an event reaches it.
     invalid: Option<Utf8Error>,
@@ -51,6 +53,7 @@ impl<R> Input<R> {
             // A larger buffer left by an earlier document is used in full.
             capacity: memory.first_input.max(buffer.capacity()),
             max_capacity: memory.max_input,
+            overgrown: false,
             bytes: buffer,
             start: 0,
             checked: 0,
@@ -94,8 +97,9 @@ impl<R> Input<R> {
     }
 
     /// Moves the unconsumed bytes to the front of the buffer and makes
-    /// room for one read. The buffer exceeds its planned size only while an
-    /// unread event fills it.
+    /// room for one read. A buffer beyond its planned size survives one fill
+    /// that does not need it, so that long events with little between them
+    /// do not reallocate it each time.
     fn make_room(&mut self) {
         if self.start > 0 {
             self.bytes.copy_within(self.start.., 0);
@@ -103,9 +107,11 @@ impl<R> Input<R> {
             self.checked -= self.start;
             self.start = 0;
         }
-        if self.bytes.capacity() > self.capacity && self.bytes.len() < self.capacity {
+        let overgrown = self.bytes.len() >= self.capacity;
+        if !overgrown && !self.overgrown && self.bytes.capacity() > self.capacity {
             self.bytes.shrink_to(self.capacity);
         }
+        self.overgrown = overgrown;
         let wanted = self.capacity.max(self.bytes.len() + 1);
         if self.bytes.capacity() < wanted {
             // Grows to its planned size, then by the unread event's length.

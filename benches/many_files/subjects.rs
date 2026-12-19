@@ -1,20 +1,20 @@
 //! The ways to read a list of files.
 
-use std::fs::File;
 use std::hint::black_box;
 use std::io::{BufRead, BufReader};
 use std::num::NonZeroUsize;
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use iri_rfc3987::Iri;
 use oxiri::Iri as RioIri;
 use rdf_xml_codec::{Config, MemoryBudget, RdfXmlReader, ReaderBuffers};
 use rio_api::parser::TriplesParser as _;
+use tokio::fs::File;
 use tokio::io::AsyncRead;
 use tokio::runtime::Builder;
 
 use crate::corpus::BASE;
+use crate::files::Document;
 
 /// One way to read the files.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,40 +23,54 @@ pub enum Subject {
     New,
     /// The worker's buffers move from file to file.
     Reused,
-    /// Reused buffers, a 64 KiB budget and each file's length as the hint.
+    /// Reused buffers and a 64 KiB budget.
+    Large,
+    /// Also each file's length as the hint.
     Hinted,
+    /// As `Hinted`, but a file within the budget is read at once.
+    Whole,
     /// `rio_xml` on blocking files.
     Rio,
 }
 
 impl Subject {
     /// Every subject, in report order.
-    pub const ALL: [Self; 4] = [Self::New, Self::Reused, Self::Hinted, Self::Rio];
+    pub const ALL: [Self; 6] = [
+        Self::New,
+        Self::Reused,
+        Self::Large,
+        Self::Hinted,
+        Self::Whole,
+        Self::Rio,
+    ];
+    const LARGE_BUDGET: usize = 64 * 1024;
 
     /// The row label.
     pub fn label(self) -> &'static str {
         match self {
             Self::New => "ours, new",
             Self::Reused => "ours, reused",
-            Self::Hinted => "ours, reused+hint",
+            Self::Large => "ours, 64 KiB",
+            Self::Hinted => "ours, 64 KiB+hint",
+            Self::Whole => "ours, whole",
             Self::Rio => "rio_xml",
         }
     }
 
-    /// The configuration of one document of `length` bytes, if known.
-    pub fn config(self, length: Option<u64>) -> Config {
+    /// The configuration for one document of `length` bytes.
+    pub fn config(self, length: u64) -> Config {
         let iri = |value: &str| Iri::parse_owned(value.to_owned()).expect("valid IRI");
         let config = Config::new(iri("urn:bench:scope"), iri(BASE), NonZeroUsize::MAX);
-        match length {
-            Some(length) => config
-                .with_memory_budget(MemoryBudget::try_new(64 * 1024).expect("a valid budget"))
-                .with_length_hint(length),
-            None => config,
+        let large = MemoryBudget::try_new(Self::LARGE_BUDGET).expect("a valid budget");
+        match self {
+            Self::New | Self::Reused | Self::Rio => config,
+            Self::Large => config.with_memory_budget(large),
+            Self::Hinted | Self::Whole => config.with_memory_budget(large).with_length_hint(length),
         }
     }
 
     /// Reads every file with `workers` workers; returns the triples read.
-    pub fn read_files(self, files: &[&Path], workers: usize) -> usize {
+    pub fn read_files(self, files: &[&Document], workers: usize) -> usize {
         let next = AtomicUsize::new(0);
         let take = || files.get(next.fetch_add(1, Ordering::Relaxed)).copied();
         if self == Self::Rio {
@@ -88,16 +102,22 @@ impl Subject {
         })
     }
 
-    async fn worker<'f>(self, take: impl Fn() -> Option<&'f Path>) -> usize {
+    async fn worker<'f>(self, take: impl Fn() -> Option<&'f Document>) -> usize {
         let mut triples = 0;
         let mut buffers = ReaderBuffers::new();
-        while let Some(path) = take() {
-            let file = tokio::fs::File::open(path).await.expect("readable file");
-            let length = match self {
-                Self::Hinted => Some(file.metadata().await.expect("file metadata").len()),
-                _ => None,
-            };
-            let (read, used) = Self::drain(file, self.config(length), buffers).await;
+        while let Some(document) = take() {
+            let config = self.config(document.length);
+            let (read, used) =
+                if self == Self::Whole && document.length <= Self::LARGE_BUDGET as u64 {
+                    // bounded: the file's length was checked above.
+                    let content = tokio::fs::read(&document.path)
+                        .await
+                        .expect("readable file");
+                    Self::drain(content.as_slice(), config, buffers).await
+                } else {
+                    let file = File::open(&document.path).await.expect("readable file");
+                    Self::drain(file, config, buffers).await
+                };
             triples += read;
             buffers = match self {
                 Self::New => ReaderBuffers::new(),
@@ -122,10 +142,10 @@ impl Subject {
         (triples, reader.into_buffers())
     }
 
-    fn rio_worker<'f>(take: impl Fn() -> Option<&'f Path>) -> usize {
+    fn rio_worker<'f>(take: impl Fn() -> Option<&'f Document>) -> usize {
         let mut triples = 0;
-        while let Some(path) = take() {
-            let file = File::open(path).expect("readable file");
+        while let Some(document) = take() {
+            let file = std::fs::File::open(&document.path).expect("readable file");
             triples += Self::rio(BufReader::new(file));
         }
         triples

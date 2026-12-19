@@ -12,8 +12,11 @@
 //!
 //! * `new` opens a reader per file with the default budget.
 //! * `reused` hands each worker's buffers from file to file.
-//! * `reused+hint` also asks for the file's length, passes it as the length
-//!   hint, and has a 64 KiB budget, so that a huge file may use more.
+//! * `64 KiB` also has a budget of 64 KiB, so that a huge file may use more.
+//! * `64 KiB+hint` also passes the file's length, known beforehand as from
+//!   a directory scan, as the length hint.
+//! * `whole` reads a file of at most 64 KiB with one `tokio::fs::read` and
+//!   parses it from memory; a longer one it reads as `64 KiB+hint`.
 //! * `in memory` rows read the same documents without any file, which shows
 //!   what opening a reader costs.
 
@@ -27,7 +30,8 @@ mod run;
 mod setup;
 mod subjects;
 
-use allocator::PeakAllocator;
+/// Counts allocations as well, for the cost of opening a reader.
+type PeakAllocator = allocator::PeakAllocator<true>;
 
 #[global_allocator]
 static ALLOCATOR: PeakAllocator = PeakAllocator::new();

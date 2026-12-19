@@ -6,7 +6,7 @@ use std::time::Instant;
 use rdf_xml_codec::{RdfXmlReader, ReaderBuffers};
 use tokio::runtime::Builder;
 
-use crate::allocator::PeakAllocator;
+use crate::PeakAllocator;
 use crate::corpus::Corpus;
 use crate::subjects::Subject;
 
@@ -30,7 +30,8 @@ impl Setup {
         println!(
             "\nin memory, per document        first triple: ns  allocations   whole: ns  allocations"
         );
-        for subject in Subject::ALL {
+        // The other subjects differ only in how they read files.
+        for subject in [Subject::New, Subject::Reused, Subject::Rio] {
             let first = match subject {
                 // Its callback parser cannot stop at the first triple.
                 Subject::Rio => (f64::NAN, f64::NAN),
@@ -75,8 +76,7 @@ impl Setup {
                     black_box(Subject::rio(document));
                     continue;
                 }
-                let length = (subject == Subject::Hinted).then_some(document.len() as u64);
-                let config = subject.config(length);
+                let config = subject.config(document.len() as u64);
                 let used = if first {
                     let mut reader = RdfXmlReader::with_buffers(document, config, buffers);
                     black_box(reader.next_triple().await.expect("valid RDF/XML"));

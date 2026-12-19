@@ -3,14 +3,15 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// System allocator that tracks live and peak heap bytes.
-pub struct PeakAllocator {
+/// System allocator that tracks live and peak heap bytes, and with
+/// `COUNT` the number of allocations, which costs every allocation time.
+pub struct PeakAllocator<const COUNT: bool = false> {
     live: AtomicUsize,
     peak: AtomicUsize,
     allocations: AtomicUsize,
 }
 
-impl PeakAllocator {
+impl<const COUNT: bool> PeakAllocator<COUNT> {
     /// A fresh allocator with zeroed counters.
     pub const fn new() -> Self {
         Self {
@@ -39,7 +40,9 @@ impl PeakAllocator {
     }
 
     fn grow(&self, bytes: usize) {
-        self.allocations.fetch_add(1, Ordering::Relaxed);
+        if COUNT {
+            self.allocations.fetch_add(1, Ordering::Relaxed);
+        }
         let live = self.live.fetch_add(bytes, Ordering::Relaxed) + bytes;
         self.peak.fetch_max(live, Ordering::Relaxed);
     }
@@ -50,7 +53,7 @@ impl PeakAllocator {
 }
 
 // SAFETY: every call delegates to `System` with the caller's layout.
-unsafe impl GlobalAlloc for PeakAllocator {
+unsafe impl<const COUNT: bool> GlobalAlloc for PeakAllocator<COUNT> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: forwarded unchanged.
         let pointer = unsafe { System.alloc(layout) };

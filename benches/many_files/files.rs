@@ -1,14 +1,30 @@
 //! The generated files, removed when dropped.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::corpus::Corpus;
+
+/// One generated file and its length, as a directory scan reports it.
+pub struct Document {
+    pub path: PathBuf,
+    pub length: u64,
+}
+
+impl Document {
+    fn write(path: PathBuf, content: &[u8]) -> Self {
+        std::fs::write(&path, content).expect("writable file");
+        Self {
+            path,
+            length: content.len() as u64,
+        }
+    }
+}
 
 /// A directory of tiny files and one huge one.
 pub struct Files {
     directory: PathBuf,
-    tiny: Vec<PathBuf>,
-    huge: PathBuf,
+    tiny: Vec<Document>,
+    huge: Document,
 }
 
 impl Files {
@@ -23,12 +39,10 @@ impl Files {
         let tiny = (0..tiny)
             .map(|index| {
                 let path = directory.join(format!("{index:05}.rdf"));
-                std::fs::write(&path, &documents[index * 7 % 11]).expect("writable file");
-                path
+                Document::write(path, &documents[index * 7 % 11])
             })
             .collect();
-        let huge = directory.join("huge.rdf");
-        std::fs::write(&huge, Corpus::generate(huge_records)).expect("writable file");
+        let huge = Document::write(directory.join("huge.rdf"), &Corpus::generate(huge_records));
         Self {
             directory,
             tiny,
@@ -37,15 +51,13 @@ impl Files {
     }
 
     /// The tiny files.
-    pub fn tiny(&self) -> Vec<&Path> {
-        self.tiny.iter().map(PathBuf::as_path).collect()
+    pub fn tiny(&self) -> Vec<&Document> {
+        self.tiny.iter().collect()
     }
 
     /// The huge file first, then the tiny ones.
-    pub fn mixed(&self) -> Vec<&Path> {
-        std::iter::once(self.huge.as_path())
-            .chain(self.tiny())
-            .collect()
+    pub fn mixed(&self) -> Vec<&Document> {
+        std::iter::once(&self.huge).chain(self.tiny()).collect()
     }
 }
 
