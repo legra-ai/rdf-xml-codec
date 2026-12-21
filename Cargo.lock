@@ -184,9 +184,9 @@ checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
 name = "datalog-structural-model"
-version = "3.2.45"
+version = "3.2.50"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fffe3049872c8570ce5b2c6084071a034e661a695f57245296cbd300117dee39"
+checksum = "a6ffbc45e065654a26c633df05fd3a53fbb4910ba2a7f9af9a9e58d9df15c459"
 dependencies = [
  "blake3",
  "rhusky",
@@ -605,9 +605,9 @@ dependencies = [
 
 [[package]]
 name = "iri-namespace"
-version = "0.2.28"
+version = "0.2.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9680a2cdc5cbb5e641ee55b174d3f36c3940cbcd4d9c645c7ff2c601ca74418"
+checksum = "42b7b2a11fbd7ffddff3aa05f83a51079df7015b6c29b1d6d4d5414f144a6ad3"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -618,9 +618,9 @@ dependencies = [
 
 [[package]]
 name = "iri-rfc3987"
-version = "0.3.22"
+version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5e0ad2aad35112b5af40474f488858a1763218bb3dc54d17ebb850843a8b117"
+checksum = "08e2b9233cadcbbddf2080709c37b205aba9be54ab4a20e313b3dd560461ccec"
 dependencies = [
  "borrow-or-share",
  "ref-cast",
@@ -909,7 +909,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "ryu-js",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -921,7 +921,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "rand",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -934,7 +934,7 @@ dependencies = [
  "oxrdf",
  "oxrdfxml",
  "oxttl",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -947,7 +947,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "quick-xml 0.42.0",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
  "tokio",
 ]
 
@@ -957,7 +957,7 @@ version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1be10653cd3233084af84f5c13956751749187bcc23893fb6a6648450b31700"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -970,7 +970,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "oxrdf",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1195,9 +1195,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-reasoning"
-version = "2.23.11"
+version = "2.23.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82e5b8b68c142fd97f5a7d3b6d4630a96d50ff690e8ed60e5272a0e5229a1bf7"
+checksum = "1be75295ceb182079fae21e245b6ada205474fff9ca367e4949a7f2e4109cb61"
 dependencies = [
  "datalog-structural-model",
  "iri-rfc3987",
@@ -1210,9 +1210,9 @@ dependencies = [
 
 [[package]]
 name = "rdf-structural-model"
-version = "0.7.32"
+version = "0.7.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af16cedb31ecec58be2843c8ad2787a9acf38c1ff708c7496004682ca70d9ae9"
+checksum = "96512dfe03678759b944d992728f17c0291f5ceb4f1df88d6d0bd5e10bcd9ad0"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -1704,9 +1704,9 @@ dependencies = [
 
 [[package]]
 name = "toml_edit"
-version = "0.25.21+spec-1.1.0"
+version = "0.25.22+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
 dependencies = [
  "indexmap",
  "toml_datetime",
@@ -1911,9 +1911,9 @@ dependencies = [
 
 [[package]]
 name = "xsd-datatypes"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5dd6510057b07580a6f8bc9fdd5051f046649611888e92d7b0a53800cc5d10ed"
+checksum = "3e6324ce078cd3bc05fc6d1bff9fcb444393733da954b917c2ac9f0ef2c7513e"
 dependencies = [
  "num-bigint 0.5.1",
  "rhusky",
