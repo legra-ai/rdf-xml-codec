@@ -8,16 +8,16 @@ use std::task::{Context, Poll, Waker};
 
 use common::read_all;
 use iri_rfc3987::Iri;
-use rdf_xml_codec::{Config, MemoryBudget, RdfXmlReader};
+use rdf_xml_codec::{Config, LengthHint, MemoryBudget, RdfXmlReader};
 use tokio::io::{AsyncRead, ReadBuf};
 
 /// Budgets from the minimum to far beyond every document below.
 fn budgets() -> impl Iterator<Item = MemoryBudget> {
-    let minimum = MemoryBudget::MINIMUM.bytes();
+    let minimum = Config::MINIMUM_MEMORY_BUDGET.bytes();
     [minimum, minimum + 1, 1024, 4096, 1 << 16, 1 << 20]
         .into_iter()
-        .map(|bytes| MemoryBudget::try_new(bytes).unwrap())
-        .chain([MemoryBudget::default()])
+        .map(MemoryBudget::new)
+        .chain([Config::DEFAULT_MEMORY_BUDGET])
 }
 
 fn config(budget: MemoryBudget) -> Config {
@@ -28,6 +28,7 @@ fn config(budget: MemoryBudget) -> Config {
         NonZeroUsize::new(1 << 20).unwrap(),
     )
     .with_memory_budget(budget)
+    .unwrap()
 }
 
 /// Delivers the released bytes, then stays pending; counts its polls.
@@ -125,7 +126,7 @@ async fn every_budget_reads_the_same_triples() {
         })
         .collect();
     let document = format!("{HEAD}{body}</rdf:RDF>");
-    let expected = read_all(document.as_bytes(), &config(MemoryBudget::default()))
+    let expected = read_all(document.as_bytes(), &config(Config::DEFAULT_MEMORY_BUDGET))
         .await
         .unwrap();
     assert_eq!(expected.len(), 60 * 5);
@@ -140,11 +141,11 @@ async fn a_wrong_length_hint_changes_no_triple() {
     let body: String = (0..200).map(|index| node(index, "value")).collect();
     let document = format!("{HEAD}{body}</rdf:RDF>");
     let exact = document.len() as u64;
-    let default = config(MemoryBudget::default());
+    let default = config(Config::DEFAULT_MEMORY_BUDGET);
     let expected = read_all(document.as_bytes(), &default).await.unwrap();
     for budget in budgets() {
         for hint in [0, 1, exact / 2, exact - 1, exact, exact + 1, u64::MAX] {
-            let config = config(budget).with_length_hint(hint);
+            let config = config(budget).with_length_hint(LengthHint::new(hint));
             let triples = read_all(document.as_bytes(), &config).await;
             assert_eq!(triples.unwrap(), expected, "{budget:?}, hint {hint}");
         }
@@ -153,6 +154,10 @@ async fn a_wrong_length_hint_changes_no_triple() {
 
 #[test]
 fn a_budget_below_the_minimum_is_a_typed_error() {
-    let error = MemoryBudget::try_new(MemoryBudget::MINIMUM.bytes() - 1).unwrap_err();
-    assert_eq!((error.requested, error.minimum), (511, 512));
+    let budget = MemoryBudget::new(Config::MINIMUM_MEMORY_BUDGET.bytes() - 1);
+    let error = config(Config::DEFAULT_MEMORY_BUDGET)
+        .with_memory_budget(budget)
+        .unwrap_err();
+    assert_eq!(error.requested(), budget);
+    assert_eq!(error.minimum(), Config::MINIMUM_MEMORY_BUDGET);
 }

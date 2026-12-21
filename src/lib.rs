@@ -33,9 +33,9 @@ mod writer;
 mod xml_literal;
 mod xml_name;
 
-pub use budget::{MemoryBudget, MemoryBudgetError};
 pub use buffers::ReaderBuffers;
 pub use config::{Config, Syntax, XmlLiteralMode};
 pub use error::Error;
+pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use reader::RdfXmlReader;
 pub use writer::{WriteError, Writer};

@@ -37,7 +37,11 @@ impl<'a> Readers<'a> {
 
     /// Our async pull reader with a memory budget.
     pub fn ours(&self, budget: MemoryBudget, mut on: impl FnMut(Triple)) {
-        let config = self.corpus.config().with_memory_budget(budget);
+        let config = self
+            .corpus
+            .config()
+            .with_memory_budget(budget)
+            .expect("a budget the reader accepts");
         self.runtime.block_on(async {
             let mut reader = RdfXmlReader::new(self.corpus.text(), config);
             while let Some(triple) = reader.next_triple().await.expect("valid RDF/XML") {

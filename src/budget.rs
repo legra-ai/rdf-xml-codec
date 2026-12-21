@@ -1,86 +1,6 @@
-//! The caller's budget for the reader's working memory, and its division.
+//! The division of the caller's memory budget over the working buffers.
 
-/// The bytes one reader may hold in its two working buffers: the input
-/// buffer and the cache of expanded element and attribute names.
-///
-/// The budget is *not* a cap on the reader's whole heap. It covers what the
-/// reader chooses to hold to go faster. What a document forces it to hold
-/// comes on top, each part under its own limit: an XML event longer than
-/// the input buffer, literal text, the state of open elements, namespace
-/// declarations, entity declarations, and the `rdf:ID` values seen. The
-/// README lists every part.
-///
-/// The default, 12 KiB, is a 4 KiB input buffer and a name cache of up to
-/// 8 KiB. The cache fills only as a document uses distinct names.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct MemoryBudget(usize);
-
-/// A budget below [`MemoryBudget::MINIMUM`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("a memory budget of {requested} bytes is below the minimum of {minimum} bytes")]
-pub struct MemoryBudgetError {
-    /// The refused number of bytes.
-    pub requested: usize,
-    /// The bytes of [`MemoryBudget::MINIMUM`].
-    pub minimum: usize,
-}
-
-impl MemoryBudget {
-    /// The smallest budget: a 512-byte input buffer and no name cache.
-    pub const MINIMUM: Self = Self(MemoryPlan::MIN_INPUT);
-
-    /// A budget of `bytes`, refused below [`MemoryBudget::MINIMUM`].
-    pub const fn try_new(bytes: usize) -> Result<Self, MemoryBudgetError> {
-        if bytes < Self::MINIMUM.0 {
-            return Err(MemoryBudgetError {
-                requested: bytes,
-                minimum: Self::MINIMUM.0,
-            });
-        }
-        Ok(Self(bytes))
-    }
-
-    /// The budgeted bytes.
-    pub const fn bytes(self) -> usize {
-        self.0
-    }
-
-    /// Divide the budget, given the source's expected length if known.
-    ///
-    /// Names take two thirds until the cache has room for all it may
-    /// remember, because expanding names again costs far more time than
-    /// reading in smaller pieces; the input buffer gets everything else.
-    pub(crate) const fn plan(self, length_hint: Option<u64>) -> MemoryPlan {
-        let share = self.0 - self.0.div_ceil(3);
-        let name_cache = min(
-            min(share, MemoryPlan::MAX_NAME_CACHE),
-            self.0 - MemoryPlan::MIN_INPUT,
-        );
-        let max_input = self.0 - name_cache;
-        let first = match length_hint {
-            // One byte more than the source, so that reading all of it
-            // does not look like a source with more to give.
-            Some(length) if length < max_input as u64 => length as usize + 1,
-            Some(_) => max_input,
-            None => MemoryPlan::FIRST_INPUT,
-        };
-        MemoryPlan {
-            first_input: min(max(first, MemoryPlan::MIN_INPUT), max_input),
-            max_input,
-            name_cache,
-        }
-    }
-}
-
-impl Default for MemoryBudget {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
-impl MemoryBudget {
-    pub(crate) const DEFAULT: Self = Self(MemoryPlan::FIRST_INPUT + MemoryPlan::MAX_NAME_CACHE);
-}
+use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 
 /// How a reader divides its [`MemoryBudget`], in bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,11 +15,52 @@ pub(crate) struct MemoryPlan {
 }
 
 impl MemoryPlan {
+    /// The smallest budget: a 512-byte input buffer and no name cache.
+    pub(crate) const MINIMUM: MemoryBudget = MemoryBudget::new(Self::MIN_INPUT);
+    /// The first input buffer and a full name cache.
+    pub(crate) const DEFAULT: MemoryBudget =
+        MemoryBudget::new(Self::FIRST_INPUT + Self::MAX_NAME_CACHE);
+
+    /// The division of [`Self::DEFAULT`].
+    pub(crate) const DEFAULT_PLAN: Self = Self {
+        first_input: Self::FIRST_INPUT,
+        max_input: Self::FIRST_INPUT,
+        name_cache: Self::MAX_NAME_CACHE,
+    };
+
     const MIN_INPUT: usize = 512;
     /// The first buffer for a source of unknown length.
     const FIRST_INPUT: usize = 4096;
     /// Room for 32 names of ordinary length.
     const MAX_NAME_CACHE: usize = 8192;
+
+    /// Divide `budget`, refused below [`Self::MINIMUM`].
+    ///
+    /// Names take two thirds until the cache has room for all it may
+    /// remember, because expanding names again costs far more time than
+    /// reading in smaller pieces; the input buffer gets everything else.
+    pub(crate) const fn try_new(budget: MemoryBudget) -> Result<Self, MemoryBudgetError> {
+        let bytes = match budget.at_least(Self::MINIMUM) {
+            Ok(budget) => budget.bytes(),
+            Err(error) => return Err(error),
+        };
+        let share = bytes - bytes.div_ceil(3);
+        let name_cache = min(min(share, Self::MAX_NAME_CACHE), bytes - Self::MIN_INPUT);
+        let max_input = bytes - name_cache;
+        Ok(Self {
+            first_input: min(Self::FIRST_INPUT, max_input),
+            max_input,
+            name_cache,
+        })
+    }
+
+    /// This division with the first input buffer sized for the source.
+    pub(crate) const fn hinted(self, hint: LengthHint) -> Self {
+        Self {
+            first_input: max(hint.input_buffer(self.max_input), Self::MIN_INPUT),
+            ..self
+        }
+    }
 }
 
 const fn min(a: usize, b: usize) -> usize {
@@ -112,25 +73,20 @@ const fn max(a: usize, b: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{MemoryBudget, MemoryBudgetError, MemoryPlan};
+    use super::{LengthHint, MemoryBudget, MemoryPlan};
 
     fn plan(bytes: usize, hint: Option<u64>) -> (usize, usize, usize) {
-        let MemoryPlan {
-            first_input,
-            max_input,
-            name_cache,
-        } = MemoryBudget::try_new(bytes).unwrap().plan(hint);
-        (first_input, max_input, name_cache)
+        let plan = MemoryPlan::try_new(MemoryBudget::new(bytes)).unwrap();
+        let plan = hint.map_or(plan, |length| plan.hinted(LengthHint::new(length)));
+        (plan.first_input, plan.max_input, plan.name_cache)
     }
 
     #[test]
     fn a_budget_below_the_minimum_is_refused() {
-        let refused = MemoryBudgetError {
-            requested: 511,
-            minimum: 512,
-        };
-        assert_eq!(MemoryBudget::try_new(511), Err(refused));
-        assert_eq!(MemoryBudget::try_new(512), Ok(MemoryBudget::MINIMUM));
+        let error = MemoryPlan::try_new(MemoryBudget::new(511)).unwrap_err();
+        assert_eq!(error.requested().bytes(), 511);
+        assert_eq!(error.minimum().bytes(), 512);
+        assert!(MemoryPlan::try_new(MemoryPlan::MINIMUM).is_ok());
     }
 
     #[test]
@@ -144,7 +100,8 @@ mod tests {
 
     #[test]
     fn the_default_is_a_four_kibibyte_input_buffer_and_a_full_cache() {
-        assert_eq!(MemoryBudget::default().bytes(), 12 * 1024);
+        assert_eq!(MemoryPlan::DEFAULT.bytes(), 12 * 1024);
+        assert_eq!(plan(12 * 1024, None), (4096, 4096, 8192));
     }
 
     #[test]

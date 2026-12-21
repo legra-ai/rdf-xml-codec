@@ -5,7 +5,7 @@
 use std::num::NonZeroUsize;
 
 use rdf_structural_model::Triple;
-use rdf_xml_codec::{MemoryBudget, Writer};
+use rdf_xml_codec::{Config, Writer};
 use rio_api::formatter::TriplesFormatter as _;
 use sophia_api::serializer::TripleSerializer as _;
 use tokio::runtime::Runtime;
@@ -29,7 +29,7 @@ impl Writers {
     /// Collects every input model with the matching reader.
     pub fn new(readers: &Readers<'_>) -> Self {
         let mut ours = Vec::new();
-        readers.ours(MemoryBudget::default(), |triple| ours.push(triple));
+        readers.ours(Config::DEFAULT_MEMORY_BUDGET, |triple| ours.push(triple));
         let mut oxrdf = Vec::new();
         readers.oxrdfxml(|triple| oxrdf.push(triple));
         let mut oxixml = Vec::new();

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use iri_rfc3987::Iri;
 use oxiri::Iri as RioIri;
-use rdf_xml_codec::{Config, MemoryBudget, RdfXmlReader, ReaderBuffers};
+use rdf_xml_codec::{Config, LengthHint, MemoryBudget, RdfXmlReader, ReaderBuffers};
 use rio_api::parser::TriplesParser as _;
 use tokio::fs::File;
 use tokio::io::AsyncRead;
@@ -43,7 +43,7 @@ impl Subject {
         Self::Whole,
         Self::Rio,
     ];
-    const LARGE_BUDGET: usize = 64 * 1024;
+    const LARGE_BUDGET: MemoryBudget = MemoryBudget::new(64 * 1024);
 
     /// The row label.
     pub fn label(self) -> &'static str {
@@ -61,12 +61,16 @@ impl Subject {
     pub fn config(self, length: u64) -> Config {
         let iri = |value: &str| Iri::parse_owned(value.to_owned()).expect("valid IRI");
         let config = Config::new(iri("urn:bench:scope"), iri(BASE), NonZeroUsize::MAX);
-        let large = MemoryBudget::try_new(Self::LARGE_BUDGET).expect("a valid budget");
-        match self {
-            Self::New | Self::Reused | Self::Rio => config,
-            Self::Large => config.with_memory_budget(large),
-            Self::Hinted | Self::Whole => config.with_memory_budget(large).with_length_hint(length),
+        if matches!(self, Self::New | Self::Reused | Self::Rio) {
+            return config;
         }
+        let config = config
+            .with_memory_budget(Self::LARGE_BUDGET)
+            .expect("a budget the reader accepts");
+        if self == Self::Large {
+            return config;
+        }
+        config.with_length_hint(LengthHint::new(length))
     }
 
     /// Reads every file with `workers` workers; returns the triples read.
@@ -108,7 +112,7 @@ impl Subject {
         while let Some(document) = take() {
             let config = self.config(document.length);
             let (read, used) =
-                if self == Self::Whole && document.length <= Self::LARGE_BUDGET as u64 {
+                if self == Self::Whole && document.length <= Self::LARGE_BUDGET.bytes() as u64 {
                     // bounded: the file's length was checked above.
                     let content = tokio::fs::read(&document.path)
                         .await

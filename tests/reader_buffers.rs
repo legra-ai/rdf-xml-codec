@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use common::read_until_error;
 use iri_rfc3987::Iri;
 use rdf_structural_model::{Subject, Term, Triple};
-use rdf_xml_codec::{Config, MemoryBudget, RdfXmlReader, ReaderBuffers};
+use rdf_xml_codec::{Config, LengthHint, MemoryBudget, RdfXmlReader, ReaderBuffers};
 
 fn config(scope: &str, base: &str) -> Config {
     let iri = |value: &str| Iri::parse_owned(value.to_owned()).unwrap();
@@ -186,7 +186,6 @@ async fn a_document_that_stopped_anywhere_leaves_nothing_behind() {
 
 #[tokio::test]
 async fn buffers_move_between_budgets() {
-    let budget = |bytes| MemoryBudget::try_new(bytes).unwrap();
     let text = "x".repeat(20_000);
     let document = document(
         "",
@@ -199,8 +198,9 @@ async fn buffers_move_between_budgets() {
     for (bytes, hint) in [(1 << 20, u64::MAX), (512, 0), (4096, 7), (1 << 16, 20_000)] {
         let config = base
             .clone()
-            .with_memory_budget(budget(bytes))
-            .with_length_hint(hint);
+            .with_memory_budget(MemoryBudget::new(bytes))
+            .unwrap()
+            .with_length_hint(LengthHint::new(hint));
         let (triples, end, emptied) = read_in(buffers, document.as_bytes(), &config).await;
         assert_eq!((&triples, end.as_str()), (&expected, "Ok(None)"), "{bytes}");
         buffers = emptied;

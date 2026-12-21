@@ -4,7 +4,9 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 
-use crate::budget::{MemoryBudget, MemoryPlan};
+use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
+
+use crate::budget::MemoryPlan;
 
 /// RDF/XML grammar selected for an input document.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -35,8 +37,8 @@ pub struct Config {
     pub(crate) max_depth: usize,
     pub(crate) syntax: Syntax,
     pub(crate) xml_literals: XmlLiteralMode,
-    memory: MemoryBudget,
-    length_hint: Option<u64>,
+    memory: MemoryPlan,
+    length_hint: Option<LengthHint>,
 }
 
 impl Config {
@@ -50,7 +52,7 @@ impl Config {
             max_depth: 64,
             syntax: Syntax::Rdf12,
             xml_literals: XmlLiteralMode::PreserveNamespaces,
-            memory: MemoryBudget::DEFAULT,
+            memory: MemoryPlan::DEFAULT_PLAN,
             length_hint: None,
         }
     }
@@ -84,12 +86,31 @@ impl Config {
         self
     }
 
-    /// Set the budget of the input buffer and the name cache. It changes
+    /// The smallest memory budget: a 512-byte input buffer and no name cache.
+    pub const MINIMUM_MEMORY_BUDGET: MemoryBudget = MemoryPlan::MINIMUM;
+
+    /// The default memory budget, 12 KiB: a 4 KiB input buffer and a name
+    /// cache of up to 8 KiB, which fills only as a document uses distinct
+    /// names.
+    pub const DEFAULT_MEMORY_BUDGET: MemoryBudget = MemoryPlan::DEFAULT;
+
+    /// Set the budget of the reader's two working buffers: the input buffer
+    /// and the cache of expanded element and attribute names. It changes
     /// speed and memory, never which triples are read or when a triple is
-    /// returned; [`MemoryBudget`] says what it covers.
-    pub const fn with_memory_budget(mut self, budget: MemoryBudget) -> Self {
-        self.memory = budget;
-        self
+    /// returned.
+    ///
+    /// The budget is *not* a cap on the reader's whole heap. What a document
+    /// forces the reader to hold comes on top, each part under its own
+    /// limit: an XML event longer than the input buffer, literal text, the
+    /// state of open elements, namespace declarations, entity declarations,
+    /// and the `rdf:ID` values seen. The README lists every part.
+    ///
+    /// # Errors
+    ///
+    /// A budget below [`Config::MINIMUM_MEMORY_BUDGET`].
+    pub fn with_memory_budget(mut self, budget: MemoryBudget) -> Result<Self, MemoryBudgetError> {
+        self.memory = MemoryPlan::try_new(budget)?;
+        Ok(self)
     }
 
     /// Tell the reader how many bytes the source is expected to deliver,
@@ -97,13 +118,16 @@ impl Config {
     /// than the source needs, and within the memory budget large enough to
     /// read it at once. A wrong hint costs only speed or memory within the
     /// budget: it neither ends nor limits the document.
-    pub const fn with_length_hint(mut self, bytes: u64) -> Self {
-        self.length_hint = Some(bytes);
+    pub const fn with_length_hint(mut self, length: LengthHint) -> Self {
+        self.length_hint = Some(length);
         self
     }
 
     /// The division of the memory budget for this document.
     pub(crate) const fn memory_plan(&self) -> MemoryPlan {
-        self.memory.plan(self.length_hint)
+        match self.length_hint {
+            Some(hint) => self.memory.hinted(hint),
+            None => self.memory,
+        }
     }
 }
