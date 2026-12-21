@@ -141,11 +141,14 @@ arrived, whatever the size of the buffer.
 use rdf_xml_codec::{Config, MemoryBudget, MemoryBudgetError};
 
 fn frugal(config: Config) -> Result<Config, MemoryBudgetError> {
-    Ok(config.with_memory_budget(MemoryBudget::try_new(4 * 1024)?))
+    config.with_memory_budget(MemoryBudget::new(4 * 1024))
 }
 ```
 
-The smallest budget, `MemoryBudget::MINIMUM`, is 512 bytes: a 512-byte input
+`MemoryBudget`, `MemoryBudgetError` and `LengthHint` come from
+[`memory-budget`](https://docs.rs/memory-budget/latest/memory_budget/reader/),
+which the other codecs share. The smallest budget,
+`Config::MINIMUM_MEMORY_BUDGET`, is 512 bytes: a 512-byte input
 buffer and no name cache. Less is refused with `MemoryBudgetError`. Above it,
 names get up to two thirds of the budget and at most 8 KiB, and the input
 buffer gets the rest. The default is 12 KiB: a 4 KiB input buffer and up to
@@ -210,14 +213,14 @@ passes a file's expected length: a small file then gets a buffer of its own
 size and a large one the full budget at once. A wrong hint changes no result.
 
 ```rust
-use rdf_xml_codec::{Config, Error, RdfXmlReader, ReaderBuffers};
+use rdf_xml_codec::{Config, Error, LengthHint, RdfXmlReader, ReaderBuffers};
 use tokio::fs::File;
 
 async fn count(files: Vec<(File, u64)>, config: &Config) -> Result<usize, Error> {
     let mut buffers = ReaderBuffers::new();
     let mut triples = 0;
     for (file, length) in files {
-        let config = config.clone().with_length_hint(length);
+        let config = config.clone().with_length_hint(LengthHint::new(length));
         let mut reader = RdfXmlReader::with_buffers(file, config, buffers);
         while reader.next_triple().await?.is_some() {
             triples += 1;

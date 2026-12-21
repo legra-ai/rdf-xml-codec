@@ -2,7 +2,7 @@
 
 use std::hint::black_box;
 
-use rdf_xml_codec::MemoryBudget;
+use rdf_xml_codec::Config;
 use tokio::runtime::Runtime;
 
 use crate::readers::Readers;
@@ -175,10 +175,10 @@ impl Subject {
     fn read(krate: Crate, readers: &Readers<'_>) -> usize {
         let mut count = 0_usize;
         match krate {
-            Crate::Ours => readers.ours(MemoryBudget::default(), |triple| {
+            Crate::Ours => readers.ours(Config::DEFAULT_MEMORY_BUDGET, |triple| {
                 Self::tally(&mut count, triple);
             }),
-            Crate::OursMinimum => readers.ours(MemoryBudget::MINIMUM, |triple| {
+            Crate::OursMinimum => readers.ours(Config::MINIMUM_MEMORY_BUDGET, |triple| {
                 Self::tally(&mut count, triple);
             }),
             Crate::Oxrdfxml => readers.oxrdfxml(|triple| Self::tally(&mut count, triple)),
