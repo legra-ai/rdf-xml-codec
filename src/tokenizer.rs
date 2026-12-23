@@ -120,10 +120,8 @@ impl<R> Tokenizer<R> {
         &mut self,
         ignored: impl Fn() -> bool,
     ) -> Result<Option<Event<'_>>, Error> {
-        // An empty element's end is part of the tag that started it.
-        if self.step != Step::CloseEmpty {
-            self.input.consume(std::mem::take(&mut self.lent));
-        }
+        let lent = std::mem::take(&mut self.lent);
+        self.input.consume(lent);
         match self.step {
             Step::Begin => {
                 let window = self.input.window();
@@ -136,6 +134,9 @@ impl<R> Tokenizer<R> {
                 self.step = Step::Scan;
             }
             Step::CloseEmpty => {
+                // The end is part of the tag that started the element.
+                self.input.give_back(lent);
+                self.lent = lent;
                 self.step = Step::ClosedEmpty;
                 return Ok(Some(Event::End(BytesEnd::new(self.open.innermost()))));
             }

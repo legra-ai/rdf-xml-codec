@@ -106,6 +106,12 @@ impl<R> Input<R> {
         self.start += count;
     }
 
+    /// Undoes the last [`Self::consume`], of `count` bytes.
+    #[inline]
+    pub(super) const fn give_back(&mut self, count: usize) {
+        self.start -= count;
+    }
+
     /// Whether the source delivered more than the document budget.
     pub(super) const fn over_document_budget(&self) -> bool {
         self.unread == 0
