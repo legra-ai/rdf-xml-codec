@@ -2,12 +2,14 @@
 
 use std::task::{Context, Poll, ready};
 
-use rdf_structural_model::Triple;
+use borrow_or_share::Bos;
+use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DocumentPosition, Triple};
 use tokio::io::AsyncRead;
 
 use self::next_triple::NextTriple;
 
 use crate::document::{Document, Progress};
+use crate::terms::blank_origin;
 use crate::tokenizer::Tokenizer;
 use crate::{Config, Error, ReaderBuffers};
 
@@ -41,6 +43,8 @@ pub struct RdfXmlReader<R> {
     source: Tokenizer<R>,
     document: Document,
     state: State,
+    /// Where reading failed on the document itself.
+    failed_at: Option<DocumentPosition>,
     /// Set while a call awaits the next XML event; still set on entry only
     /// when that call's future was dropped before the event completed.
     reading: bool,
@@ -65,6 +69,7 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
             source,
             document: Document::new(config, buffers.document),
             state: State::Reading,
+            failed_at: None,
             reading: false,
         }
     }
@@ -75,6 +80,32 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     /// caller; only a shortfall reads the next XML event.
     pub fn next_triple(&mut self) -> impl Future<Output = Result<Option<Triple>, Error>> + '_ {
         NextTriple::new(self)
+    }
+
+    /// Whether the document labelled `blank`, a node that this reader
+    /// returned, or its syntax implied it.
+    ///
+    /// `rdf:nodeID="x"` is [`BlankNodeOrigin::Labelled`]. A node element
+    /// without identifier, `rdf:parseType="Resource"`, property attributes
+    /// on an empty property element, a cell of a collection and an annotation
+    /// without a name give [`BlankNodeOrigin::Anonymous`]. The reader gives
+    /// these a label that no document can write. The answer has no meaning
+    /// for a node of another reader or one that was relabelled.
+    pub fn blank_node_origin<T>(&self, blank: &BlankNodeId<T>) -> BlankNodeOrigin
+    where
+        T: Bos<str> + AsRef<str>,
+    {
+        blank_origin(blank.label())
+    }
+
+    /// Where the document could not be read further: the byte offset and
+    /// line of the start of the XML event (tag, text, comment and so on) at
+    /// which reading failed.
+    ///
+    /// `None` until reading fails, and also when that says nothing about the
+    /// document: the source failed or a read was cancelled.
+    pub const fn error_position(&self) -> Option<DocumentPosition> {
+        self.failed_at
     }
 
     /// Drop the source and all state of its document, finished or not, and
@@ -128,6 +159,7 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
 
     fn fail(&mut self, error: Error) -> Error {
         self.state = State::Failed;
+        self.failed_at = error.is_in_document().then(|| self.source.position());
         error
     }
 

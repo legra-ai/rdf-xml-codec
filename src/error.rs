@@ -38,3 +38,10 @@ pub enum Error {
     #[error("the reader already failed and yields no further triples")]
     Failed,
 }
+
+impl Error {
+    /// Whether the error is about the document, not about reading it.
+    pub(crate) const fn is_in_document(&self) -> bool {
+        !matches!(self, Self::Io(_) | Self::Interrupted | Self::Failed)
+    }
+}

@@ -132,6 +132,21 @@ async fn print_triples(source: impl AsyncRead + Unpin) -> Result<(), Error> {
 }
 ```
 
+## Beside the triples
+
+- `RdfXmlReader::blank_node_origin` tells whether the document labelled a blank
+  node (`rdf:nodeID`) or its syntax implied it: a node element without
+  identifier, `rdf:parseType="Resource"`, a collection cell and so on. The labels
+  of implied nodes cannot be written in a document, so a document's own labels
+  never meet one.
+- `RdfXmlReader::error_position` is the byte offset and line of the XML event at
+  which reading failed. It does not depend on how the input was divided into
+  reads.
+- `Writer::preserving_blank_node_labels` writes the labels of one scope as they
+  are, instead of encoding scope and label. The caller vouches that each names
+  one node, and the writer refuses a node of another scope and a label that is
+  not an XML `NCName`.
+
 ## Memory
 
 `Config::with_memory_budget` sets how many bytes the reader may hold in its

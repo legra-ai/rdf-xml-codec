@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use iri_namespace::LocalGrammar;
 use iri_rfc3987::{Iri, IriRef};
-use rdf_structural_model::{BlankNodeId, Subject, Term};
+use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, Subject, Term};
 
 use crate::{Config, Error};
 
@@ -18,14 +18,27 @@ pub(crate) fn subject_term(subject: &Subject) -> Term {
 }
 
 pub(crate) fn fresh_blank(config: &Config, counter: &mut usize) -> Result<BlankNodeId, Error> {
-    // An explicit rdf:nodeID is an NCName and cannot begin with a digit.
     // Each generated identity consumes at least one byte of the document.
     *counter += 1;
     BlankNodeId::try_new(config.scope.clone(), generated_label(*counter))
         .map_err(|_| Error::Syntax("invalid blank node label"))
 }
 
-/// `0` followed by the decimal counter, written without the formatter.
+/// How the document introduced the node that [`fresh_blank`] or [`blank`]
+/// labelled `label`.
+pub(crate) fn blank_origin(label: &str) -> BlankNodeOrigin {
+    if label.starts_with(GENERATED) {
+        BlankNodeOrigin::Anonymous
+    } else {
+        BlankNodeOrigin::Labelled
+    }
+}
+
+/// What generated labels start with. An explicit `rdf:nodeID` is an `NCName`
+/// and cannot begin with a digit.
+const GENERATED: char = '0';
+
+/// [`GENERATED`] followed by the decimal counter, written without the formatter.
 fn generated_label(counter: usize) -> String {
     let mut digits = [0u8; 20];
     let mut rest = counter;
@@ -39,7 +52,7 @@ fn generated_label(counter: usize) -> String {
         }
     }
     let mut label = String::with_capacity(1 + digits.len() - start);
-    label.push('0');
+    label.push(GENERATED);
     label.extend(digits[start..].iter().map(|&digit| char::from(digit)));
     label
 }
