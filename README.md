@@ -85,7 +85,10 @@ document on finish. It encodes scoped blank identifiers without a document
 map and reports unsupported RDF terms or predicate names before emitting the
 fragment. Element and attribute names come from
 [`iri-namespace`](https://crates.io/crates/iri-namespace) QName splits, with
-each node's namespace declared on its element; a predicate without an XML
+each node's namespace declared on its element. `Writer::with_prefixes`
+declares the caller's prefixes on the document element instead and names
+types and properties under them (`<owl:Class>` rather than
+`<n:Class xmlns:n="…">`). A predicate without an XML
 element name is a typed `WriteError::UnwritablePredicate`. Cancellation or
 an I/O error stops the writer because the sink may already contain partial
 XML.

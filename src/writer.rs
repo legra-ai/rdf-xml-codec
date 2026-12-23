@@ -2,6 +2,7 @@
 
 use std::num::NonZeroUsize;
 
+use iri_namespace::PrefixMap;
 use rdf_structural_model::Triple;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
@@ -67,12 +68,35 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         Self {
             sink,
             fragment: Fragment::new(max_fragment_bytes.get()),
-            names: Names::new(rdf12),
+            names: Names::new(rdf12, &PrefixMap::default()),
             node: OpenNode::default(),
             rdf12,
             started: false,
             stopped: false,
         }
+    }
+
+    /// Declare `prefixes` on the document element and name types and
+    /// properties under them, choosing the longest matching namespace.
+    ///
+    /// Bindings that RDF/XML cannot declare for this use are left out: the
+    /// default prefix, labels starting with `xml`, a relative namespace, and
+    /// the RDF and ITS namespaces and labels, which the writer binds itself.
+    /// Names outside the
+    /// declared namespaces are bound on their own element, as without
+    /// prefixes. The fragment bound excludes the declarations.
+    ///
+    /// # Errors
+    ///
+    /// Refused once a triple has been written: the document element is out.
+    pub fn with_prefixes(mut self, prefixes: &PrefixMap) -> Result<Self, WriteError> {
+        if self.started || self.stopped {
+            return Err(WriteError::Unsupported(
+                "prefixes declared after the first statement",
+            ));
+        }
+        self.names = Names::new(self.rdf12, prefixes);
+        Ok(self)
     }
 
     /// Render one triple and await its complete delivery to the sink.
@@ -83,7 +107,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         self.fragment.clear();
         let update = Renderer::new(&mut self.fragment, &self.names, self.rdf12)
             .statement(triple, &self.node)?;
-        self.node.apply(update);
+        self.node.apply(update, &self.names.node_prefix);
         self.stopped = true;
         if !self.started {
             self.sink.write_all(self.names.start.as_bytes()).await?;
