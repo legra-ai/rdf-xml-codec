@@ -1,13 +1,12 @@
 //! Rendering one statement into the fragment, against the open node.
 
-use iri_namespace::QNameSplit;
 use rdf_structural_model::{LiteralFacets, Subject, Term, Triple, XSD_STRING};
 
 use super::WriteError;
 use super::fragment::{Escape, Fragment};
 use super::names::{Names, XmlQName};
-use super::node::{FirstStatement, NODE_PREFIX, NodeUpdate, OpenNode};
-use crate::{ITS, RDF, RDF_TYPE};
+use super::node::{FirstStatement, NodeUpdate, OpenNode};
+use crate::RDF_TYPE;
 
 /// The `xml` prefix is predeclared by XML and never bound in the writer's
 /// prefix map, whose RDF/XML syntax refuses reserved `xml` labels.
@@ -26,9 +25,9 @@ struct ElementName<'a> {
 }
 
 impl<'a> ElementName<'a> {
-    /// The name of `property` inside a node that binds [`NODE_PREFIX`] to
+    /// The name of `property` inside a node that binds `node_prefix` to
     /// `node_namespace`.
-    fn of(property: XmlQName<'a>, node_namespace: Option<&str>) -> Self {
+    fn of(property: XmlQName<'a>, node_prefix: &'a str, node_namespace: Option<&str>) -> Self {
         match property {
             XmlQName::Declared { prefix, local } => Self {
                 prefix: Some(prefix),
@@ -36,7 +35,7 @@ impl<'a> ElementName<'a> {
                 default_namespace: None,
             },
             XmlQName::Split(split) if node_namespace == Some(split.namespace()) => Self {
-                prefix: Some(NODE_PREFIX),
+                prefix: Some(node_prefix),
                 local: split.local(),
                 default_namespace: None,
             },
@@ -78,7 +77,10 @@ impl<'w> Renderer<'w> {
         &mut self,
         triple: &'t Triple,
         node: &OpenNode,
-    ) -> Result<NodeUpdate<'t>, WriteError> {
+    ) -> Result<NodeUpdate<'t>, WriteError>
+    where
+        'w: 't,
+    {
         let predicate = triple.predicate().as_str();
         self.fragment.ensure(predicate.len())?;
         let property = self.names.property(predicate)?;
@@ -104,10 +106,16 @@ impl<'w> Renderer<'w> {
         self.fragment.put("<")?;
         match typed {
             Some(typed) => {
-                self.fragment.put(NODE_PREFIX)?;
+                let (prefix, local) = match typed {
+                    XmlQName::Declared { prefix, local } => (prefix, local),
+                    XmlQName::Split(split) => (self.names.node_prefix.as_str(), split.local()),
+                };
+                self.fragment.put(prefix)?;
                 self.fragment.put(":")?;
-                self.fragment.put(typed.local())?;
-                self.namespace_declaration(typed.namespace())?;
+                self.fragment.put(local)?;
+                if let Some(split) = typed.split() {
+                    self.namespace_declaration(split.namespace())?;
+                }
             }
             None => self.fragment.put(&self.names.description)?,
         }
@@ -137,21 +145,15 @@ impl<'w> Renderer<'w> {
             return self.fragment.put_exempt("/>\n");
         }
         self.fragment.put_exempt("</");
-        match node.type_local() {
-            Some(local) => {
-                self.fragment.put_exempt(NODE_PREFIX);
-                self.fragment.put_exempt(":");
-                self.fragment.put_exempt(local);
-            }
-            None => self.fragment.put_exempt(&self.names.description),
-        }
+        self.fragment
+            .put_exempt(node.type_name().unwrap_or(&self.names.description));
         self.fragment.put_exempt(">\n");
     }
 
     /// The name of a plain literal statement that may be written as a
-    /// property attribute: no language, `xsd:string`, and a predicate in a
-    /// namespace the writer binds itself.
-    fn attribute_name<'t>(triple: &'t Triple, property: XmlQName<'t>) -> Option<QNameSplit<'t>> {
+    /// property attribute: no language, `xsd:string`, and a predicate that
+    /// is no name of the RDF/XML syntax.
+    fn attribute_name<'t>(triple: &Triple, property: XmlQName<'t>) -> Option<XmlQName<'t>> {
         let Term::Literal(literal) = triple.object() else {
             return None;
         };
@@ -161,30 +163,35 @@ impl<'w> Renderer<'w> {
         {
             return None;
         }
-        property
-            .split()
-            .filter(|split| split.namespace() != RDF && split.namespace() != ITS)
+        property.ordinary()
     }
 
+    /// `bind` declares the node prefix when the name needs it.
     fn property_attribute(
         &mut self,
-        name: QNameSplit<'_>,
+        name: XmlQName<'_>,
         bind: bool,
         object: &Term,
     ) -> Result<(), WriteError> {
         let Term::Literal(literal) = object else {
             unreachable!("only literals become property attributes");
         };
-        if bind {
-            self.namespace_declaration(name.namespace())?;
-        }
+        let (prefix, local) = match name {
+            XmlQName::Declared { prefix, local } => (prefix, local),
+            XmlQName::Split(split) => {
+                if bind {
+                    self.namespace_declaration(split.namespace())?;
+                }
+                (self.names.node_prefix.as_str(), split.local())
+            }
+        };
         self.fragment
-            .prefixed_attribute(NODE_PREFIX, name.local(), literal.lexical())
+            .prefixed_attribute(prefix, local, literal.lexical())
     }
 
     fn namespace_declaration(&mut self, namespace: &str) -> Result<(), WriteError> {
         self.fragment.put(" xmlns:")?;
-        self.fragment.put(NODE_PREFIX)?;
+        self.fragment.put(&self.names.node_prefix)?;
         self.fragment.put("=\"")?;
         self.fragment.escape(namespace, Escape::Attribute)?;
         self.fragment.put("\"")
@@ -206,7 +213,7 @@ impl<'w> Renderer<'w> {
         node_namespace: Option<&str>,
         depth: usize,
     ) -> Result<(), WriteError> {
-        let name = ElementName::of(property, node_namespace);
+        let name = ElementName::of(property, &self.names.node_prefix, node_namespace);
         self.fragment.put("<")?;
         name.put(self.fragment)?;
         if let Some(namespace) = name.default_namespace {
