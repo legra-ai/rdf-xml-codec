@@ -17,6 +17,7 @@ use quick_xml::events::{
     BytesCData, BytesDecl, BytesEnd, BytesPI, BytesRef, BytesStart, BytesText, Event,
 };
 use quick_xml::parser::{Parser, PiParser};
+use rdf_structural_model::DocumentPosition;
 use tokio::io::AsyncRead;
 
 use self::input::Input;
@@ -91,6 +92,12 @@ impl<R> Tokenizer<R> {
         }
     }
 
+    /// Where the event read last starts, or the next one while it is not
+    /// complete.
+    pub(crate) fn position(&self) -> DocumentPosition {
+        self.input.position()
+    }
+
     /// The document budget's error once the source delivered more than
     /// the budget, which outranks every other outcome of the read.
     fn budgeted<T>(&self, result: Result<T, Error>) -> Result<T, Error> {
@@ -113,7 +120,10 @@ impl<R> Tokenizer<R> {
         &mut self,
         ignored: impl Fn() -> bool,
     ) -> Result<Option<Event<'_>>, Error> {
-        self.input.consume(std::mem::take(&mut self.lent));
+        // An empty element's end is part of the tag that started it.
+        if self.step != Step::CloseEmpty {
+            self.input.consume(std::mem::take(&mut self.lent));
+        }
         match self.step {
             Step::Begin => {
                 let window = self.input.window();

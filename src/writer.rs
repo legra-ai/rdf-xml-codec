@@ -3,6 +3,7 @@
 use std::num::NonZeroUsize;
 
 use iri_namespace::PrefixMap;
+use iri_rfc3987::Iri;
 use rdf_structural_model::Triple;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
@@ -27,6 +28,12 @@ pub enum WriteError {
     UnwritablePredicate { predicate: String },
     #[error("RDF/XML cannot write this value: {0}")]
     Unsupported(&'static str),
+    /// The writer preserves labels, and the node is not of its scope.
+    #[error("blank node does not belong to the writer's scope")]
+    BlankNodeScope,
+    /// The writer preserves labels, and this one is not an XML `NCName`.
+    #[error("blank node label is not an XML NCName")]
+    BlankNodeLabel,
     #[error("the writer stopped during an earlier output operation")]
     Stopped,
 }
@@ -97,6 +104,24 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         }
         self.names = Names::new(self.rdf12, prefixes);
         Ok(self)
+    }
+
+    /// Write blank node labels as they are: the node `x` of `scope` becomes
+    /// `rdf:nodeID="x"`.
+    ///
+    /// Labels are the caller's here, and equal labels are one node, so all
+    /// nodes must belong to `scope`. A node of another scope is refused with
+    /// [`WriteError::BlankNodeScope`], and a label that is not an XML
+    /// `NCName` with [`WriteError::BlankNodeLabel`]. Among the latter are the
+    /// labels that [`RdfXmlReader`](crate::RdfXmlReader) gives to anonymous
+    /// nodes: give those a label of your own.
+    ///
+    /// Without this, labels are encoded, and any label and scope can be
+    /// written.
+    #[must_use]
+    pub fn preserving_blank_node_labels(mut self, scope: Iri<String>) -> Self {
+        self.fragment.preserve_labels(scope);
+        self
     }
 
     /// Render one triple and await its complete delivery to the sink.

@@ -12,11 +12,12 @@ categories = ["parser-implementations", "encoding"]
 include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
 
 [dependencies]
+borrow-or-share = "0.2"
 thiserror = "2"
 iri-rfc3987 = "0.3.22"
 iri-namespace = "0.2.28"
 memory-budget = { version = "0.1.35", default-features = false }
-rdf-structural-model = "0.7.32"
+rdf-structural-model = "0.7.37"
 rdf-reasoning = "2.23.11"
 quick-xml = "0.42.0"
 memchr = "2.8.0"

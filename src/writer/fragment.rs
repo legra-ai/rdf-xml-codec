@@ -1,5 +1,7 @@
 //! The bounded output of one `write` call and its XML escaping.
 
+use iri_namespace::LocalGrammar;
+use iri_rfc3987::Iri;
 use rdf_structural_model::BlankNodeId;
 
 use super::WriteError;
@@ -67,6 +69,9 @@ pub(super) struct Fragment {
     // bounded: one call's XML, refused beyond `limit`.
     bytes: Vec<u8>,
     limit: usize,
+    /// The one scope whose blank nodes are written with their own label;
+    /// without it every label is generated from scope and label.
+    preserved: Option<Iri<String>>,
     /// Leading bytes that do not count against the limit: the end tag of
     /// the previous node, no larger than the start tag that was admitted.
     exempt: usize,
@@ -77,8 +82,13 @@ impl Fragment {
         Self {
             bytes: Vec::new(),
             limit,
+            preserved: None,
             exempt: 0,
         }
+    }
+
+    pub(super) fn preserve_labels(&mut self, scope: Iri<String>) {
+        self.preserved = Some(scope);
     }
 
     pub(super) fn clear(&mut self) {
@@ -158,8 +168,23 @@ impl Fragment {
         self.put("\"")
     }
 
-    /// ` name="b<scope>_<label>"`, a document-wide blank identifier.
+    /// ` name="b<scope>_<label>"`, a document-wide blank identifier, or
+    /// ` name="<label>"` for a preserved label.
     pub(super) fn blank(&mut self, name: &str, blank: &BlankNodeId) -> Result<(), WriteError> {
+        if let Some(scope) = &self.preserved {
+            if blank.scope() != scope {
+                return Err(WriteError::BlankNodeScope);
+            }
+            if LocalGrammar::NcName.validate(blank.label()).is_err() {
+                return Err(WriteError::BlankNodeLabel);
+            }
+            // An `NCName` holds nothing to escape.
+            self.put(" ")?;
+            self.put(name)?;
+            self.put("=\"")?;
+            self.put(blank.label())?;
+            return self.put("\"");
+        }
         self.put(" ")?;
         self.put(name)?;
         self.put("=\"b")?;

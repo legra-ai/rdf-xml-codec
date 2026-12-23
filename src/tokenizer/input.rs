@@ -10,6 +10,7 @@ use std::str::Utf8Error;
 use std::sync::Arc;
 use std::task::{Context, Poll, ready};
 
+use rdf_structural_model::DocumentPosition;
 use tokio::io::{AsyncRead, ReadBuf};
 
 use crate::Error;
@@ -25,6 +26,8 @@ pub(super) struct Input<R> {
     // bounded: its planned size or one XML event and one read, capped by
     // the event budget.
     bytes: Vec<u8>,
+    /// The document position of the buffer's first byte.
+    front: DocumentPosition,
     /// The window starts here.
     start: usize,
     /// `bytes[..checked]` is valid UTF-8; the bytes after it end in an
@@ -55,6 +58,7 @@ impl<R> Input<R> {
             max_capacity: memory.max_input,
             overgrown: false,
             bytes: buffer,
+            front: DocumentPosition::START,
             start: 0,
             checked: 0,
             exhausted: false,
@@ -80,6 +84,17 @@ impl<R> Input<R> {
         unsafe { str::from_utf8_unchecked(checked) }
     }
 
+    /// The document position of the window's first byte. Only text that
+    /// leaves the buffer is counted on the way, so events carry no position.
+    pub(super) fn position(&self) -> DocumentPosition {
+        let text = &self.bytes[..self.start];
+        let lines = memchr::memchr_iter(b'\n', text).count() as u64;
+        DocumentPosition::new(
+            self.front.byte_offset() + text.len() as u64,
+            self.front.line().saturating_add(lines),
+        )
+    }
+
     /// Whether no byte follows the window. Invalid UTF-8 after the window
     /// is not an end: the next fill reports it.
     pub(super) const fn exhausted(&self) -> bool {
@@ -102,6 +117,7 @@ impl<R> Input<R> {
     /// do not reallocate it each time.
     fn make_room(&mut self) {
         if self.start > 0 {
+            self.front = self.position();
             self.bytes.copy_within(self.start.., 0);
             self.bytes.truncate(self.bytes.len() - self.start);
             self.checked -= self.start;
