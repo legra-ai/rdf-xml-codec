@@ -7,7 +7,7 @@
 use std::{num::NonZeroUsize, sync::Arc};
 
 use iri_rfc3987::Iri;
-use rdf_canonical_form::{OrderingLimits, OrderingStage};
+use rdf_canonical_form::{DocumentOrder, OrderingLimits, OrderingStage};
 use rdf_xml_codec::{
     Config, DocumentError, DocumentPrefixes, DocumentWriter, PropertyNamespaces, RdfXmlReader,
     XmlLiteralMode,
@@ -28,9 +28,10 @@ async fn rewrite(text: &str) -> Result<String, DocumentError> {
         .with_declared_prefixes(limit)
         .with_xml_literals(XmlLiteralMode::ExclusiveCanonical);
     let mut reader = RdfXmlReader::new(text.as_bytes(), config);
-    let mut stage = OrderingStage::open(sorter, OrderingLimits::default())
-        .await
-        .unwrap();
+    let mut stage =
+        OrderingStage::open(sorter, DocumentOrder::RdfToolkit, OrderingLimits::default())
+            .await
+            .unwrap();
     let mut properties = PropertyNamespaces::new(limit.get());
     while let Some(triple) = reader.next_triple().await.unwrap() {
         properties.observe(triple.predicate())?;
