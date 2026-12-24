@@ -165,7 +165,9 @@ impl Output {
         }
     }
 
-    fn is_empty(&self) -> bool {
+    /// Whether nothing is scheduled, as after most XML events.
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
         matches!(self.ready, Ready::Empty) && self.pending.is_empty()
     }
 

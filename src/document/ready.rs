@@ -18,6 +18,9 @@ impl Pulled for Triple {
     // Each arm builds its triple in the result: a triple is large to move.
     #[inline]
     fn pull(document: &mut Document) -> Result<Option<Self>, Error> {
+        if document.output.is_empty() {
+            return Ok(None);
+        }
         match document.output.ready() {
             Ready::Empty => document.output.next(&document.rdf),
             Ready::Triple(_) => Ok(document.output.take_triple()),
@@ -47,6 +50,9 @@ pub(crate) struct Held;
 
 impl Pulled for Held {
     fn pull(document: &mut Document) -> Result<Option<Self>, Error> {
+        if document.output.is_empty() {
+            return Ok(None);
+        }
         if matches!(document.output.ready(), Ready::Empty) {
             let Some(triple) = document.output.next(&document.rdf)? else {
                 return Ok(None);
