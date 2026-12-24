@@ -32,6 +32,17 @@ pub enum DocumentError {
         /// What would be lost.
         loss: CollectionLoss,
     },
+    /// A value that only
+    /// [`DocumentOrder::Form1`](rdf_canonical_form::DocumentOrder::Form1)
+    /// allows: a blank node with a label, a triple term, a literal with a base
+    /// direction, or a collection with a literal.
+    #[error("this layout cannot write a value of <{property}> of {subject}")]
+    NotInLayout {
+        /// The subject of the statement.
+        subject: String,
+        /// The property of the statement.
+        property: String,
+    },
     /// The type `rdf:Description` cannot be told from the element that is
     /// written for a node without a type.
     #[error("cannot write the type rdf:Description of {subject}")]

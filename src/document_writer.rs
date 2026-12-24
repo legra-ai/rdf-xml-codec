@@ -233,6 +233,12 @@ impl<'a> DocumentWriter<'a> {
         let name = Self::qualified(name);
         for value in property.values() {
             match value {
+                Value::Label(_) | Value::Triple(_) => {
+                    return Err(DocumentError::NotInLayout {
+                        subject: Self::named(subject),
+                        property: predicate.to_owned(),
+                    });
+                }
                 Value::Iri(iri) if hidden == Some(iri.as_str()) => {}
                 Value::Iri(iri) => {
                     self.xml.empty_element(name.clone());
@@ -278,8 +284,11 @@ impl<'a> DocumentWriter<'a> {
                     self.reference("about", iri, NameRole::Object, name)?;
                     self.xml.end_element();
                 }
-                Value::Literal(_) => {
-                    unreachable!("a collection has no literal members")
+                Value::Literal(_) | Value::Label(_) | Value::Triple(_) => {
+                    return Err(DocumentError::NotInLayout {
+                        subject: Self::named(tree.subject(tree.top())),
+                        property: format!("{}first", DocumentPrefixes::RDF),
+                    });
                 }
             }
         }
@@ -298,7 +307,10 @@ impl<'a> DocumentWriter<'a> {
                 self.reference("datatype", datatype, NameRole::Datatype, name)?;
             }
             LiteralFacets::Directional { .. } => {
-                unreachable!("the ordering stage refuses base directions")
+                return Err(DocumentError::NotInLayout {
+                    subject: format!("{:?}", literal.lexical()),
+                    property: datatype.as_str().to_owned(),
+                });
             }
         }
         self.xml.characters(literal.lexical())
