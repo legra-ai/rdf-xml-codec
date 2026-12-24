@@ -1,0 +1,11 @@
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:owl="http://www.w3.org/2002/07/owl#" xmlns:xsd="http://www.w3.org/2001/XMLSchema#" xmlns:x="http://e.x/o#">
+<owl:Ontology rdf:about="http://e.x/o"><owl:imports rdf:resource="http://e.x/b"/><owl:imports rdf:resource="http://e.x/B"/></owl:Ontology>
+<owl:Class rdf:about="http://e.x/o#A"><rdfs:label xml:lang="en">A</rdfs:label>
+<rdfs:subClassOf><owl:Restriction><owl:someValuesFrom rdf:resource="http://e.x/o#B"/><owl:onProperty rdf:resource="http://e.x/o#q"/></owl:Restriction></rdfs:subClassOf>
+<rdfs:subClassOf><owl:Restriction><owl:minQualifiedCardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">0</owl:minQualifiedCardinality><owl:onClass rdf:resource="http://e.x/o#B"/><owl:onProperty rdf:resource="http://e.x/o#p"/></owl:Restriction></rdfs:subClassOf>
+<rdfs:subClassOf><owl:Class><owl:unionOf rdf:parseType="Collection"><rdf:Description rdf:about="http://e.x/o#D"/><owl:Restriction><owl:onProperty rdf:resource="http://e.x/o#p"/><owl:hasSelf rdf:datatype="http://www.w3.org/2001/XMLSchema#boolean">true</owl:hasSelf></owl:Restriction><rdf:Description rdf:about="http://e.x/o#C"/></owl:unionOf></owl:Class></rdfs:subClassOf>
+<rdfs:subClassOf rdf:resource="http://e.x/o#Z"/><rdfs:subClassOf rdf:resource="http://e.x/o#E"/></owl:Class>
+<owl:Axiom><owl:annotatedTarget xml:lang="en">A</owl:annotatedTarget><owl:annotatedSource rdf:resource="http://e.x/o#A"/><owl:annotatedProperty rdf:resource="http://www.w3.org/2000/01/rdf-schema#label"/><rdfs:comment>later</rdfs:comment></owl:Axiom>
+<owl:Axiom><owl:annotatedTarget xml:lang="en">A</owl:annotatedTarget><owl:annotatedSource rdf:resource="http://e.x/o#A"/><owl:annotatedProperty rdf:resource="http://www.w3.org/2000/01/rdf-schema#label"/><rdfs:comment>earlier</rdfs:comment></owl:Axiom>
+<owl:AllDisjointClasses><owl:members rdf:parseType="Collection"><rdf:Description rdf:about="http://e.x/o#D"/><rdf:Description rdf:about="http://e.x/o#C"/></owl:members></owl:AllDisjointClasses>
+</rdf:RDF>

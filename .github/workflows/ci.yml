@@ -112,6 +112,7 @@ jobs:
           rustflags: -D warnings
       - run: cargo fmt --all -- --check
       - run: cargo test --locked --all-targets
+      - run: cargo test --locked --features document-writer --test document_writer
       - run: cargo test --locked --doc
       - run: python3 scripts/test_grapharch_pages.py
       - run: python3 scripts/test_package.py

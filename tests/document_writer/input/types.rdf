@@ -1,0 +1,9 @@
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:owl="http://www.w3.org/2002/07/owl#" xmlns:xsd="http://www.w3.org/2001/XMLSchema#" xmlns:x="http://e.x/o#">
+<rdf:Description rdf:about="http://e.x/o#i"><rdf:type rdf:resource="http://e.x/o#T"/><rdf:type rdf:resource="http://www.w3.org/2002/07/owl#NamedIndividual"/><rdf:type rdf:resource="http://e.x/o#S"/></rdf:Description>
+<rdf:Description rdf:about="http://e.x/o#p"><rdf:type rdf:resource="http://www.w3.org/2002/07/owl#ObjectProperty"/><rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/></rdf:Description>
+<rdf:Description rdf:about="http://e.x/o#q"><rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/><rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/></rdf:Description>
+<rdf:Description rdf:about="http://e.x/o#two"><rdf:type rdf:resource="http://e.x/o#T"/><rdf:type rdf:resource="http://e.x/o#S"/></rdf:Description>
+<rdf:Description rdf:about="http://e.x/o#one"><rdf:type rdf:resource="http://e.x/o#T"/></rdf:Description>
+<rdf:Description rdf:about="http://e.x/o#thing"><rdf:type rdf:resource="http://e.x/o#T"/><rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Thing"/></rdf:Description>
+<rdf:Description rdf:about="http://e.x/o#none"><rdfs:label>none</rdfs:label></rdf:Description>
+</rdf:RDF>

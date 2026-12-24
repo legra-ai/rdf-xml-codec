@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE rdf:RDF [
+	<!ENTITY owl "http://www.w3.org/2002/07/owl#">
+	<!ENTITY rdf "http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+	<!ENTITY rdfs "http://www.w3.org/2000/01/rdf-schema#">
+	<!ENTITY x "http://e.x/o#">
+	<!ENTITY xsd "http://www.w3.org/2001/XMLSchema#">
+]>
+<rdf:RDF xml:base="http://e.x/o"
+	xmlns:owl="http://www.w3.org/2002/07/owl#"
+	xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+	xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+	xmlns:x="http://e.x/o#"
+	xmlns:xsd="http://www.w3.org/2001/XMLSchema#">
+	
+	<owl:Ontology rdf:about="http://e.x/o">
+		<owl:imports rdf:resource="http://e.x/B"/>
+		<owl:imports rdf:resource="http://e.x/b"/>
+	</owl:Ontology>
+	
+	<owl:Class rdf:about="&x;A">
+		<rdfs:subClassOf rdf:resource="&x;E"/>
+		<rdfs:subClassOf rdf:resource="&x;Z"/>
+		<rdfs:subClassOf>
+			<owl:Class>
+				<owl:unionOf rdf:parseType="Collection">
+					<rdf:Description rdf:about="&x;D">
+					</rdf:Description>
+					<owl:Restriction>
+						<owl:onProperty rdf:resource="&x;p"/>
+						<owl:hasSelf rdf:datatype="&xsd;boolean">true</owl:hasSelf>
+					</owl:Restriction>
+					<rdf:Description rdf:about="&x;C">
+					</rdf:Description>
+				</owl:unionOf>
+			</owl:Class>
+		</rdfs:subClassOf>
+		<rdfs:subClassOf>
+			<owl:Restriction>
+				<owl:onProperty rdf:resource="&x;p"/>
+				<owl:onClass rdf:resource="&x;B"/>
+				<owl:minQualifiedCardinality rdf:datatype="&xsd;nonNegativeInteger">0</owl:minQualifiedCardinality>
+			</owl:Restriction>
+		</rdfs:subClassOf>
+		<rdfs:subClassOf>
+			<owl:Restriction>
+				<owl:onProperty rdf:resource="&x;q"/>
+				<owl:someValuesFrom rdf:resource="&x;B"/>
+			</owl:Restriction>
+		</rdfs:subClassOf>
+		<rdfs:label xml:lang="en">A</rdfs:label>
+	</owl:Class>
+	
+	<owl:AllDisjointClasses>
+		<owl:members rdf:parseType="Collection">
+			<rdf:Description rdf:about="&x;D">
+			</rdf:Description>
+			<rdf:Description rdf:about="&x;C">
+			</rdf:Description>
+		</owl:members>
+	</owl:AllDisjointClasses>
+	<owl:Axiom>
+		<rdfs:comment>earlier</rdfs:comment>
+		<owl:annotatedProperty rdf:resource="&rdfs;label"/>
+		<owl:annotatedSource rdf:resource="&x;A"/>
+		<owl:annotatedTarget xml:lang="en">A</owl:annotatedTarget>
+	</owl:Axiom>
+	<owl:Axiom>
+		<rdfs:comment>later</rdfs:comment>
+		<owl:annotatedProperty rdf:resource="&rdfs;label"/>
+		<owl:annotatedSource rdf:resource="&x;A"/>
+		<owl:annotatedTarget xml:lang="en">A</owl:annotatedTarget>
+	</owl:Axiom>
+</rdf:RDF>

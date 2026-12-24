@@ -138,6 +138,26 @@ When the base IRI is not known, use `Config::without_base`. A relative
 reference is then refused with `Error::RelativeIri`, which has the reference,
 unless the document sets `xml:base` around it.
 
+## Whole documents in one layout
+
+The feature `document-writer` adds `DocumentWriter`. It writes the same bytes
+for the same graph, whatever the order of its statements, so that a change to
+an ontology is a small diff. The layout is that of the EDM Council's
+[rdf-toolkit](https://github.com/edmcouncil/rdf-toolkit) 2.0 with the options
+that FIBO uses: an entity and a namespace declaration for each prefix, and
+blank nodes nested where they are used. It takes the ordered subjects of
+[`rdf-canonical-form`](https://crates.io/crates/rdf-canonical-form).
+
+- `PropertyNamespaces` and `DocumentPrefixes` collect the prefixes: those of
+  the source (`Config::with_declared_prefixes`) and those the layout adds.
+- What rdf-toolkit would change or leave out is a `DocumentError`.
+- `rdf:parseType="Literal"` is written as an escaped `rdf:XMLLiteral`. Read
+  with `XmlLiteralMode::ExclusiveCanonical` to get the namespaces that
+  rdf-toolkit writes in it. It keeps the source's order of attributes and drops
+  comments there; this crate does neither.
+
+`NOTICE.md` has the licence of rdf-toolkit.
+
 ## Beside the triples
 
 - `RdfXmlReader::lend_triple` lends the next triple instead of giving it. The

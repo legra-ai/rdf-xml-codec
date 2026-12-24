@@ -1,0 +1,5 @@
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:owl="http://www.w3.org/2002/07/owl#" xmlns:xsd="http://www.w3.org/2001/XMLSchema#" xmlns:x="http://e.x/o#">
+<rdf:Description rdf:about="http://e.x/o#a?b=1&amp;c='2'"><rdfs:label>&lt;tag&gt; &amp;amp; "double" 'single' ]]&gt;</rdfs:label><rdfs:comment>tab	here
+second line
+   indented nbsp       end</rdfs:comment><rdfs:seeAlso rdf:resource="http://other.example/x?y=1&amp;z=2"/><x:html rdf:parseType="Literal"><b xmlns="http://www.w3.org/1999/xhtml">bold</b></x:html><x:empty></x:empty></rdf:Description>
+</rdf:RDF>

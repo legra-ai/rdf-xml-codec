@@ -1,7 +1,9 @@
 //! Bounded, asynchronous RDF/XML input and output.
 //!
 //! [`RdfXmlReader`] pulls triples one at a time from a Tokio `AsyncRead`;
-//! [`Writer`] renders triples one at a time to a Tokio `AsyncWrite`.
+//! [`Writer`] renders triples one at a time to a Tokio `AsyncWrite`. With the
+//! feature `document-writer`, `DocumentWriter` writes whole graphs in one
+//! canonical layout.
 
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
@@ -19,6 +21,8 @@ mod config;
 mod context;
 mod datatype;
 mod document;
+#[cfg(feature = "document-writer")]
+mod document_writer;
 mod emission;
 mod error;
 mod frame;
@@ -37,6 +41,10 @@ mod xml_name;
 
 pub use buffers::ReaderBuffers;
 pub use config::{Config, Syntax, XmlLiteralMode};
+#[cfg(feature = "document-writer")]
+pub use document_writer::{
+    DocumentError, DocumentPrefixes, DocumentWriter, NameRole, PropertyNamespaces,
+};
 pub use error::Error;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
