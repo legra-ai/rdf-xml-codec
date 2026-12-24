@@ -1223,7 +1223,7 @@ dependencies = [
 
 [[package]]
 name = "rdf-xml-codec"
-version = "0.0.19"
+version = "0.0.20"
 dependencies = [
  "borrow-or-share",
  "futures",
