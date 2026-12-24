@@ -1,7 +1,5 @@
 //! Rendering one statement into the fragment, against the open node.
 
-use rdf_structural_model::XSD_STRING;
-
 use super::WriteError;
 use super::fragment::{Escape, Fragment};
 use super::names::{Names, XmlQName};
@@ -57,12 +55,12 @@ impl<'a> ElementName<'a> {
         }
     }
 
-    fn put(self, fragment: &mut Fragment) -> Result<(), WriteError> {
-        if let Some(prefix) = self.prefix {
-            fragment.put(prefix)?;
-            fragment.put(":")?;
+    /// The name between the `open` and `close` of a tag.
+    fn put(self, fragment: &mut Fragment, open: &str, close: &str) -> Result<(), WriteError> {
+        match self.prefix {
+            Some(prefix) => fragment.put_all([open, prefix, ":", self.local, close]),
+            None => fragment.put_all([open, self.local, close]),
         }
-        fragment.put(self.local)
     }
 }
 
@@ -129,9 +127,7 @@ impl<'w> Renderer<'w> {
                     XmlQName::Declared { prefix, local } => (prefix, local),
                     XmlQName::Split(split) => (self.names.node_prefix.as_str(), split.local()),
                 };
-                self.fragment.put(prefix)?;
-                self.fragment.put(":")?;
-                self.fragment.put(local)?;
+                self.fragment.put_all([prefix, ":", local])?;
                 if let Some(split) = typed.split() {
                     self.namespace_declaration(split.namespace())?;
                 }
@@ -198,8 +194,7 @@ impl<'w> Renderer<'w> {
         self.fragment.ensure(predicate.as_str().len())?;
         let property = self.names.property(predicate.as_str())?;
         let name = ElementName::of(property, &self.names.node_prefix, node_namespace);
-        self.fragment.put("<")?;
-        name.put(self.fragment)?;
+        name.put(self.fragment, "<", "")?;
         if let Some(namespace) = name.default_namespace {
             self.fragment.attribute("xmlns", namespace)?;
         }
@@ -244,9 +239,6 @@ impl<'w> Renderer<'w> {
         };
         match literal.annotation() {
             LiteralAnnotation::String => property.ordinary(),
-            LiteralAnnotation::Datatype(datatype) if datatype.as_str() == XSD_STRING => {
-                property.ordinary()
-            }
             _ => None,
         }
     }
@@ -298,8 +290,7 @@ impl<'w> Renderer<'w> {
         depth: usize,
     ) -> Result<(), WriteError> {
         let name = ElementName::of(property, &self.names.node_prefix, node_namespace);
-        self.fragment.put("<")?;
-        name.put(self.fragment)?;
+        name.put(self.fragment, "<", "")?;
         if let Some(namespace) = name.default_namespace {
             self.fragment.attribute("xmlns", namespace)?;
         }
@@ -316,7 +307,6 @@ impl<'w> Renderer<'w> {
             ObjectView::Literal(literal) => {
                 match literal.annotation() {
                     LiteralAnnotation::String => {}
-                    LiteralAnnotation::Datatype(datatype) if datatype.as_str() == XSD_STRING => {}
                     LiteralAnnotation::Datatype(datatype) => self
                         .fragment
                         .attribute(&self.names.datatype, datatype.as_str())?,
@@ -347,9 +337,7 @@ impl<'w> Renderer<'w> {
             }
             ObjectView::Triple(_) => return Err(WriteError::Unsupported("triple term")),
         }
-        self.fragment.put("</")?;
-        name.put(self.fragment)?;
-        self.fragment.put(">")
+        name.put(self.fragment, "</", ">")
     }
 
     /// The one-statement description inside a `rdf:parseType="Triple"`

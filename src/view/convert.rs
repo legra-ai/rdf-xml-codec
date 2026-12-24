@@ -65,7 +65,7 @@ impl<'a, T: Bos<str> + AsRef<str>> From<&'a Literal<T>> for LiteralView<'a> {
     fn from(literal: &'a Literal<T>) -> Self {
         let metadata = literal.metadata();
         let annotation = match metadata.facets() {
-            LiteralFacets::None => LiteralAnnotation::Datatype(metadata.datatype().into()),
+            LiteralFacets::None => LiteralAnnotation::of(metadata.datatype().into()),
             LiteralFacets::Language(language) => LiteralAnnotation::Language(language.into()),
             LiteralFacets::Directional {
                 language,

@@ -112,6 +112,7 @@ impl Fragment {
     }
 
     /// Refuses `additional` bytes that would exceed the limit.
+    #[inline]
     pub(super) fn ensure(&self, additional: usize) -> Result<(), WriteError> {
         if additional > self.limit - (self.bytes.len() - self.exempt) {
             return Err(WriteError::FragmentLimit { limit: self.limit });
@@ -126,12 +127,29 @@ impl Fragment {
 
     #[inline]
     fn put_bytes(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        self.ensure(bytes.len())?;
-        let required = self.bytes.len() + bytes.len();
+        self.make_room(bytes.len())?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    /// Writes `parts` one after another, with one check for all of them.
+    #[inline]
+    pub(super) fn put_all<const N: usize>(&mut self, parts: [&str; N]) -> Result<(), WriteError> {
+        self.make_room(parts.iter().map(|part| part.len()).sum())?;
+        for part in parts {
+            self.bytes.extend_from_slice(part.as_bytes());
+        }
+        Ok(())
+    }
+
+    /// Room for `additional` bytes, if the limit allows them.
+    #[inline]
+    fn make_room(&mut self, additional: usize) -> Result<(), WriteError> {
+        self.ensure(additional)?;
+        let required = self.bytes.len() + additional;
         if required > self.bytes.capacity() {
             self.grow(required);
         }
-        self.bytes.extend_from_slice(bytes);
         Ok(())
     }
 
@@ -145,9 +163,7 @@ impl Fragment {
 
     /// ` name="value"` with the value escaped.
     pub(super) fn attribute(&mut self, name: &str, value: &str) -> Result<(), WriteError> {
-        self.put(" ")?;
-        self.put(name)?;
-        self.put("=\"")?;
+        self.put_all([" ", name, "=\""])?;
         self.escape(value, Escape::Attribute)?;
         self.put("\"")
     }
@@ -159,11 +175,7 @@ impl Fragment {
         local: &str,
         value: &str,
     ) -> Result<(), WriteError> {
-        self.put(" ")?;
-        self.put(prefix)?;
-        self.put(":")?;
-        self.put(local)?;
-        self.put("=\"")?;
+        self.put_all([" ", prefix, ":", local, "=\""])?;
         self.escape(value, Escape::Attribute)?;
         self.put("\"")
     }
@@ -179,15 +191,9 @@ impl Fragment {
                 return Err(WriteError::BlankNodeLabel);
             }
             // An `NCName` holds nothing to escape.
-            self.put(" ")?;
-            self.put(name)?;
-            self.put("=\"")?;
-            self.put(blank.label())?;
-            return self.put("\"");
+            return self.put_all([" ", name, "=\"", blank.label(), "\""]);
         }
-        self.put(" ")?;
-        self.put(name)?;
-        self.put("=\"b")?;
+        self.put_all([" ", name, "=\"b"])?;
         self.hex(blank.scope().as_str())?;
         self.put("_")?;
         self.hex(blank.label())?;

@@ -1,7 +1,7 @@
 //! Borrowed literals and language tags.
 
 use rdf_structural_model::{
-    BaseDirection, LanguageTag, ModelError, RDF_DIR_LANG_STRING, RDF_LANG_STRING,
+    BaseDirection, LanguageTag, ModelError, RDF_DIR_LANG_STRING, RDF_LANG_STRING, XSD_STRING,
 };
 
 use super::IriView;
@@ -41,9 +41,22 @@ impl<'a> LanguageView<'a> {
 pub(crate) enum LiteralAnnotation<'a> {
     /// `xsd:string`.
     String,
+    /// Any other datatype.
     Datatype(IriView<'a>),
     Language(LanguageView<'a>),
     Directional(LanguageView<'a>, BaseDirection),
+}
+
+impl<'a> LiteralAnnotation<'a> {
+    /// The annotation of a literal with a datatype alone.
+    #[inline]
+    pub(super) fn of(datatype: IriView<'a>) -> Self {
+        if datatype.as_str() == XSD_STRING {
+            Self::String
+        } else {
+            Self::Datatype(datatype)
+        }
+    }
 }
 
 /// A borrowed literal. The lexical form may hold any text; the writer
@@ -71,10 +84,7 @@ impl<'a> LiteralView<'a> {
         if matches!(datatype.as_str(), RDF_LANG_STRING | RDF_DIR_LANG_STRING) {
             return Err(ModelError::InconsistentLiteralFacets);
         }
-        Ok(Self::annotated(
-            lexical,
-            LiteralAnnotation::Datatype(datatype),
-        ))
+        Ok(Self::annotated(lexical, LiteralAnnotation::of(datatype)))
     }
 
     /// A language-tagged string.
