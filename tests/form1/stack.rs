@@ -8,7 +8,8 @@ use rdf_xml_codec::{DocumentPrefixes, DocumentWriter, Form1Writer, PropertyNames
 
 use super::support::Document;
 
-const DEPTH: usize = 1000;
+/// A list with a node in it is two levels.
+const DEPTH: usize = 500;
 
 /// Documents that nest as deep as the ordering allows.
 fn sources() -> [String; 3] {
