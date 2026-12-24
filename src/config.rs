@@ -26,11 +26,11 @@ pub enum XmlLiteralMode {
     ExclusiveCanonical,
 }
 
-/// The document's blank node scope, initial base, and byte budget.
+/// The document's blank node scope, initial base if any, and byte budget.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub(crate) scope: Iri<String>,
-    pub(crate) base: Iri<String>,
+    pub(crate) base: Option<Iri<String>>,
     pub(crate) max_bytes: NonZeroUsize,
     pub(crate) max_event_bytes: usize,
     pub(crate) max_literal_bytes: usize,
@@ -44,7 +44,24 @@ pub struct Config {
 }
 
 impl Config {
+    /// Read a document whose relative IRI references resolve against `base`
+    /// until the document sets another with `xml:base`.
     pub const fn new(scope: Iri<String>, base: Iri<String>, max_bytes: NonZeroUsize) -> Self {
+        Self::with_optional_base(scope, Some(base), max_bytes)
+    }
+
+    /// Read a document whose base IRI is not known. A relative reference
+    /// outside the elements where the document sets `xml:base` is refused
+    /// with [`Error::RelativeIri`](crate::Error::RelativeIri).
+    pub const fn without_base(scope: Iri<String>, max_bytes: NonZeroUsize) -> Self {
+        Self::with_optional_base(scope, None, max_bytes)
+    }
+
+    const fn with_optional_base(
+        scope: Iri<String>,
+        base: Option<Iri<String>>,
+        max_bytes: NonZeroUsize,
+    ) -> Self {
         Self {
             scope,
             base,
@@ -60,6 +77,7 @@ impl Config {
             length_hint: None,
         }
     }
+
     /// Select the grammar. By default RDF 1.2 extension rules apply.
     pub const fn with_syntax(mut self, syntax: Syntax) -> Self {
         self.syntax = syntax;

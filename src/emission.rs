@@ -12,7 +12,7 @@ use crate::context::Context;
 use crate::frame::StatementIdentity;
 use iri_rfc3987::Iri;
 
-use crate::terms::{resolve, subject_term};
+use crate::terms::subject_term;
 use crate::vocabulary::Vocabulary;
 use crate::{Error, RDF_TYPE};
 
@@ -53,7 +53,7 @@ impl AttributeEmission {
         rdf: &Vocabulary,
     ) -> Result<Triple, Error> {
         let object = if predicate.as_str() == RDF_TYPE {
-            Term::Iri(resolve(&value, self.context.base())?)
+            Term::Iri(self.context.base().resolve(&value)?)
         } else {
             if value.len() > self.max_literal_bytes {
                 return Err(Error::LiteralLimit {

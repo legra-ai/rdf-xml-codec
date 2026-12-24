@@ -8,7 +8,7 @@ use crate::Error;
 use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
 use crate::frame::{Frame, Node, PropertyValue};
-use crate::terms::{blank, fresh_blank, resolve, subject_term, xml_whitespace};
+use crate::terms::{blank, fresh_blank, subject_term, xml_whitespace};
 use crate::xml_name::ExpandedName;
 
 mod property;
@@ -119,7 +119,7 @@ impl Document {
             return Ok(Subject::Iri(self.ids.register(id, context.base())?));
         }
         Ok(match (attrs.about.as_deref(), attrs.node_id.as_deref()) {
-            (Some(about), None) => Subject::Iri(resolve(about, context.base())?),
+            (Some(about), None) => Subject::Iri(context.base().resolve(about)?),
             (None, Some(id)) => Subject::BlankNode(blank(&self.config, id)?),
             (None, None) => {
                 Subject::BlankNode(fresh_blank(&self.config, &mut self.anonymous_nodes)?)

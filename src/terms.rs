@@ -4,9 +4,10 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use iri_namespace::LocalGrammar;
-use iri_rfc3987::{Iri, IriRef};
+use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, Subject, Term};
 
+use crate::base::Base;
 use crate::{Config, Error};
 
 pub(crate) fn subject_term(subject: &Subject) -> Term {
@@ -67,29 +68,6 @@ pub(crate) fn blank(config: &Config, id: &str) -> Result<BlankNodeId, Error> {
 
 pub(crate) fn iri(text: String) -> Result<Iri<String>, Error> {
     Iri::parse_owned(text).map_err(|_| Error::Syntax("invalid expanded IRI"))
-}
-
-pub(crate) fn fragment_free(base: &Iri<String>) -> Result<Iri<String>, Error> {
-    match base.as_str().split_once('#') {
-        Some((fragment_free, _)) => iri(fragment_free.to_owned()),
-        None => Ok(base.clone()),
-    }
-}
-
-pub(crate) fn resolve(text: &str, base: &Iri<String>) -> Result<Iri<String>, Error> {
-    // An absolute IRI resolves to itself once its dot segments are removed;
-    // one without them is copied as parsed instead of rebuilt. A base with
-    // a fragment refuses every reference, so it takes the full path.
-    if let Ok(absolute) = Iri::parse(text)
-        && memchr::memmem::find(text.as_bytes(), b"/.").is_none()
-        && memchr::memchr(b'#', base.as_str().as_bytes()).is_none()
-    {
-        return Ok(absolute.to_owned());
-    }
-    IriRef::parse(text)
-        .map_err(|_| Error::Syntax("invalid IRI reference"))?
-        .resolve_against(base)
-        .map_err(|_| Error::Syntax("IRI reference could not be resolved"))
 }
 
 pub(crate) fn xml_whitespace(text: &str) -> bool {
@@ -176,11 +154,11 @@ impl IdRegistry {
         }
     }
 
-    pub(crate) fn register(&mut self, id: &str, base: &Iri<String>) -> Result<Iri<String>, Error> {
+    pub(crate) fn register(&mut self, id: &str, base: &Base) -> Result<Iri<String>, Error> {
         if LocalGrammar::NcName.validate(id).is_err() {
             return Err(Error::Syntax("invalid rdf:ID"));
         }
-        let identity = resolve(&format!("#{id}"), base)?;
+        let identity = base.resolve(&format!("#{id}"))?;
         if self.ids.contains(&identity) {
             return Err(Error::Syntax("duplicate resolved rdf:ID"));
         }

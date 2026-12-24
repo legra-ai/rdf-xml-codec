@@ -2,12 +2,11 @@
 
 use std::sync::Arc;
 
-use iri_rfc3987::Iri;
 use rdf_structural_model::{BaseDirection, LanguageTag, Literal, LiteralFacets, LiteralMetadata};
 
 use crate::Error;
 use crate::attributes::Attributes;
-use crate::terms::{fragment_free, resolve};
+use crate::base::Base;
 use crate::vocabulary::Vocabulary;
 
 /// The inherited state of one element, shared by every element that does
@@ -17,7 +16,7 @@ pub(crate) struct Context(Arc<State>);
 
 #[derive(Clone)]
 struct State {
-    base: Arc<Iri<String>>,
+    base: Base,
     language: Option<LanguageTag>,
     rdf12: bool,
     triple_terms: bool,
@@ -25,9 +24,8 @@ struct State {
 }
 
 impl Context {
-    /// The context outside every element: the document base only, given
-    /// without its fragment.
-    pub(crate) fn document(base: Arc<Iri<String>>) -> Self {
+    /// The context outside every element: the document base only.
+    pub(crate) fn document(base: Base) -> Self {
         Self(Arc::new(State {
             base,
             language: None,
@@ -37,12 +35,7 @@ impl Context {
         }))
     }
 
-    pub(crate) fn base(&self) -> &Iri<String> {
-        &self.0.base
-    }
-
-    /// The base IRI as shared by every context that inherits it.
-    pub(crate) fn shared_base(&self) -> &Arc<Iri<String>> {
+    pub(crate) fn base(&self) -> &Base {
         &self.0.base
     }
 
@@ -115,8 +108,7 @@ impl State {
         }
 
         if let Some(base) = &attributes.base {
-            let resolved = resolve(base, &self.base)?;
-            self.base = Arc::new(fragment_free(&resolved)?);
+            self.base = Base::of(self.base.resolve(base)?)?;
         }
         if let Some(language) = &attributes.language {
             self.language = if language.is_empty() {

@@ -10,7 +10,7 @@ use crate::document::Document;
 use crate::frame::{
     Collection, Frame, Node, PropertyValue, StatementIdentity, TripleTerm, XmlLiteral,
 };
-use crate::terms::{blank, fresh_blank, iri, resolve};
+use crate::terms::{blank, fresh_blank, iri};
 use crate::{Error, RDF, Syntax, xml_literal};
 
 /// A property element's predicate, context, and statement identity. Its
@@ -102,7 +102,7 @@ impl Document {
             attrs.annotation.as_deref(),
             attrs.annotation_node_id.as_deref(),
         ) {
-            (Some(reference), None) => Some(Subject::Iri(resolve(reference, context.base())?)),
+            (Some(reference), None) => Some(Subject::Iri(context.base().resolve(reference)?)),
             (None, Some(label)) => Some(Subject::BlankNode(blank(&self.config, label)?)),
             (None, None) => None,
             (Some(_), Some(_)) => {
@@ -185,7 +185,7 @@ impl Document {
     ) -> Result<(), Error> {
         let context = head.context(&Self::innermost_node(&self.frames).context);
         let object = match (attrs.resource.as_deref(), attrs.node_id.as_deref()) {
-            (Some(reference), None) => Some(Term::Iri(resolve(reference, context.base())?)),
+            (Some(reference), None) => Some(Term::Iri(context.base().resolve(reference)?)),
             (None, Some(id)) => Some(Term::BlankNode(blank(&self.config, id)?)),
             (None, None) if !attrs.properties.is_empty() => Some(Term::BlankNode(fresh_blank(
                 &self.config,
@@ -197,7 +197,7 @@ impl Document {
         let datatype = attrs
             .datatype
             .as_deref()
-            .map(|value| self.datatypes.resolve(value, context.shared_base()))
+            .map(|value| self.datatypes.resolve(value, context.base()))
             .transpose()?;
         if !attrs.properties.is_empty() && datatype.is_some() {
             return Err(Error::Unsupported("datatype with property attributes"));
