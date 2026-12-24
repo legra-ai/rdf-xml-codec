@@ -1,6 +1,7 @@
 //! In-scope XML namespace declarations, held as a stack of typed bindings.
 
 mod declaration;
+mod declarations;
 mod name_cache;
 mod scoped;
 
@@ -13,6 +14,7 @@ use quick_xml::events::BytesStart;
 use quick_xml::name::QName;
 
 use self::declaration::NamespaceDeclaration;
+use self::declarations::Declarations;
 use self::name_cache::NameCache;
 pub(crate) use self::scoped::Scoped;
 use crate::local_entities::LocalEntities;
@@ -37,9 +39,7 @@ pub(crate) enum AttributeName<'a> {
 /// last one pushed. Prefix lookup, element names and attribute names never
 /// copy the bindings.
 pub(crate) struct NamespaceScopes {
-    // bounded: the declarations of the open elements, each capped by the
-    // per-event input budget, and the open elements by the depth limit.
-    declarations: Vec<Scoped>,
+    declarations: Declarations,
     depth: usize,
     /// The document base without its fragment, for relative namespaces and
     /// shared by the document context.
@@ -80,7 +80,7 @@ impl NamespaceScopes {
     /// name cache holds at most `name_cache` bytes.
     pub(crate) fn new(base: &Iri<String>, name_cache: usize, buffers: ScopeBuffers) -> Self {
         Self {
-            declarations: buffers.declarations,
+            declarations: Declarations::new(buffers.declarations),
             depth: 0,
             base: Arc::new(fragment_free(base).expect("an IRI without its fragment is an IRI")),
             names: buffers.names.limited(name_cache),
@@ -90,8 +90,7 @@ impl NamespaceScopes {
 
     /// The allocations and remembered names, for another document.
     pub(crate) fn into_buffers(self) -> ScopeBuffers {
-        let mut declarations = self.declarations;
-        declarations.truncate(ScopeBuffers::PREDECLARED);
+        let mut declarations = self.declarations.into_stack(ScopeBuffers::PREDECLARED);
         declarations.shrink_to(ScopeBuffers::KEPT_DECLARATIONS);
         ScopeBuffers {
             declarations,
@@ -149,8 +148,8 @@ impl NamespaceScopes {
         let declarations = &self.declarations;
         self.names.retain(|prefix, local, name| {
             declarations
-                .iter()
-                .rfind(|scoped| scoped.label().as_str() == prefix)
+                .find(prefix)
+                .map(|index| declarations.at(index))
                 .filter(|scoped| scoped.is_absolute())
                 .and_then(Scoped::namespace)
                 .is_some_and(|namespace| name.is_expansion(namespace, local))
@@ -159,12 +158,7 @@ impl NamespaceScopes {
 
     /// Leave the innermost open element.
     pub(crate) fn leave(&mut self) {
-        while self
-            .declarations
-            .last()
-            .is_some_and(|scoped| self.depth > 0 && scoped.depth == self.depth)
-        {
-            self.declarations.pop();
+        if self.depth > 0 && self.declarations.leave(self.depth) {
             if self.depth == 1 {
                 // No further name of this document uses the cache; the
                 // next document may.
@@ -178,35 +172,16 @@ impl NamespaceScopes {
 
     /// The index of the innermost declaration of `prefix`, if it binds it.
     fn binding(&self, prefix: &str) -> Option<usize> {
-        let index = self
-            .declarations
-            .iter()
-            .rposition(|scoped| scoped.label().as_str() == prefix)?;
-        self.declarations[index].namespace().map(|_| index)
+        let index = self.declarations.find(prefix)?;
+        self.declarations.at(index).namespace().map(|_| index)
     }
 
     /// In-scope bindings not declared on the innermost element, excluding
     /// the predeclared `xml` prefix, in first-declaration order.
     pub(crate) fn inherited(&self) -> impl Iterator<Item = &Scoped> {
-        // bounded: one entry per in-scope prefix label.
-        let mut bindings: Vec<&Scoped> = Vec::new();
-        for scoped in &self.declarations {
-            let position = bindings.iter().position(|b| b.label() == scoped.label());
-            match (scoped.namespace(), position) {
-                (Some(_), Some(position)) => bindings[position] = scoped,
-                (Some(_), None) => bindings.push(scoped),
-                (None, Some(position)) => drop(bindings.remove(position)),
-                (None, None) => {}
-            }
-        }
-        let innermost = self.depth;
-        bindings.into_iter().filter(move |binding| {
-            binding.label().as_str() != "xml"
-                && !self
-                    .declarations
-                    .iter()
-                    .any(|scoped| scoped.depth == innermost && scoped.label() == binding.label())
-        })
+        self.declarations
+            .inherited(self.depth)
+            .filter(|binding| binding.label().as_str() != "xml")
     }
 
     /// The cached expansion of a prefixed name written as `raw`.
@@ -236,7 +211,7 @@ impl NamespaceScopes {
         let (expanded, declaration) = self.expand_at(prefix, qualified.local())?;
         if qualified.prefix().is_some()
             && !qualified.is_xml_reserved()
-            && self.declarations[declaration].is_absolute()
+            && self.declarations.at(declaration).is_absolute()
         {
             self.names.insert(name.into_inner(), &expanded);
         }
@@ -269,7 +244,7 @@ impl NamespaceScopes {
             (Some(prefix), _) => prefix,
         };
         let (expanded, declaration) = self.expand_at(prefix, name.local())?;
-        if !self.declarations[declaration].is_absolute() {
+        if !self.declarations.at(declaration).is_absolute() {
             return Ok(AttributeName::Qualified(Cow::Owned(expanded)));
         }
         Ok(AttributeName::Qualified(
@@ -309,7 +284,7 @@ impl NamespaceScopes {
         let declaration = self
             .binding(prefix)
             .ok_or(Error::Syntax("undeclared namespace prefix"))?;
-        let scoped = &self.declarations[declaration];
+        let scoped = self.declarations.at(declaration);
         let namespace = scoped.namespace().expect("a binding has a namespace");
         let grammar = NameSyntax::RdfXml
             .local_grammar()
