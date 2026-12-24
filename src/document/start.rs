@@ -149,7 +149,7 @@ impl Document {
                 Some(slot) => *slot = Ready::Type(name),
                 None => self.output.triple(Triple::new(
                     subject.clone(),
-                    self.rdf.type_.clone(),
+                    self.rdf.type_().clone(),
                     Term::Iri(name),
                 )),
             }

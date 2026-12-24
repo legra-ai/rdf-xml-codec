@@ -59,10 +59,10 @@ impl Context {
                 },
             ),
             (Some(language), None) => LiteralMetadata::new(
-                rdf.lang_string.clone(),
+                rdf.lang_string().clone(),
                 LiteralFacets::Language(language.clone()),
             ),
-            (None, _) => LiteralMetadata::new(rdf.string.clone(), LiteralFacets::None),
+            (None, _) => LiteralMetadata::new(rdf.string().clone(), LiteralFacets::None),
         };
         Literal::try_new(value, metadata).map_err(|_| Error::Syntax("invalid literal facets"))
     }
@@ -83,10 +83,10 @@ impl Context {
                 },
             ),
             (Some(language), None) => LiteralMetadata::new(
-                rdf.lang_string.borrow(),
+                rdf.lang_string().borrow(),
                 LiteralFacets::Language(language.as_ref()),
             ),
-            (None, _) => LiteralMetadata::new(rdf.string.borrow(), LiteralFacets::None),
+            (None, _) => LiteralMetadata::new(rdf.string().borrow(), LiteralFacets::None),
         };
         Literal::try_new(value, metadata).expect("facets that match their datatype")
     }

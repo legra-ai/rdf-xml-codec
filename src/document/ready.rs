@@ -37,7 +37,7 @@ impl Pulled for Triple {
             Ready::Type(_) => Ok(document.output.take_type().map(|name| {
                 Self::new(
                     Document::described(&document.frames).subject.clone(),
-                    document.rdf.type_.clone(),
+                    document.rdf.type_().clone(),
                     Term::Iri(name),
                 )
             })),
@@ -91,9 +91,11 @@ impl Document {
                     property.lent_object(&self.rdf, context),
                 )
             }
-            Ready::Type(name) => {
-                Triple::new(subject(), self.rdf.type_.borrow(), Term::Iri(name.borrow()))
-            }
+            Ready::Type(name) => Triple::new(
+                subject(),
+                self.rdf.type_().borrow(),
+                Term::Iri(name.borrow()),
+            ),
         }
     }
 

@@ -72,7 +72,7 @@ impl Default for DocumentBuffers {
         Self {
             frames: Vec::new(),
             scopes: ScopeBuffers::default(),
-            rdf: Vocabulary::new(),
+            rdf: Vocabulary::default(),
             properties: PropertyStack::new(),
         }
     }

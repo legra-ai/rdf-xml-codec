@@ -102,7 +102,7 @@ impl StatementEmission {
                     triple.object().clone(),
                     Some(ReificationPart::Type),
                 ),
-                ReificationPart::Type => (rdf.type_.clone(), Term::Iri(rdf.statement()), None),
+                ReificationPart::Type => (rdf.type_().clone(), Term::Iri(rdf.statement()), None),
             };
             if let Some(following) = following {
                 self.reification = Some((identity.clone(), following));
