@@ -18,6 +18,7 @@ use crate::frame::{Frame, Node};
 use crate::language_contexts::LanguageContexts;
 use crate::local_entities::LocalEntities;
 use crate::property_stack::PropertyStack;
+use crate::reader::Omission;
 use crate::scopes::{NamespaceScopes, ScopeBuffers};
 use crate::terms::{IdRegistry, check_text, checked_content, xml_whitespace};
 use crate::vocabulary::Vocabulary;
@@ -29,6 +30,8 @@ pub(crate) use self::ready::{Held, Pulled};
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Progress {
     Reading,
+    /// The event is not part of the graph.
+    Omitted(Omission),
     Complete,
 }
 
@@ -184,9 +187,11 @@ impl Document {
             }
             Event::Comment(value) => {
                 check_text(value.as_ref())?;
+                return Ok(Progress::Omitted(Omission::Comment));
             }
             Event::PI(value) => {
                 check_text(value.as_ref())?;
+                return Ok(Progress::Omitted(Omission::Instruction));
             }
             Event::Decl(declaration) if !self.root_found && !self.declaration_seen => {
                 if declaration.version()?.as_ref() != "1.0"

@@ -140,13 +140,50 @@ unless the document sets `xml:base` around it.
 
 ## Whole documents in one layout
 
-The feature `document-writer` adds `DocumentWriter`. It writes the same bytes
-for the same graph, whatever the order of its statements, so that a change to
-an ontology is a small diff. The layout is that of the EDM Council's
+The feature `document-writer` adds two writers of whole documents. Each writes
+the same bytes for the same graph, whatever the order of its statements, so
+that a change to an ontology is a small diff. They take the ordered subjects of
+[`rdf-canonical-form`](https://crates.io/crates/rdf-canonical-form).
+
+`Form1Writer` writes
+[canonical form 1](https://legra-ai.github.io/rdf-turtle-codec/docs/deterministic-serialization/):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF
+    xmlns:ex="http://example.org/"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+
+    <owl:Class rdf:about="http://example.org/Account">
+        <rdfs:subClassOf rdf:resource="http://example.org/Agreement"/>
+        <rdfs:subClassOf>
+            <owl:Restriction>
+                <owl:onProperty rdf:resource="http://example.org/hasHolder"/>
+                <owl:someValuesFrom rdf:resource="http://example.org/Party"/>
+            </owl:Restriction>
+        </rdfs:subClassOf>
+        <rdfs:label xml:lang="en">account</rdfs:label>
+    </owl:Class>
+
+</rdf:RDF>
+```
+
+- Only element names have a prefix, and only the prefixes in use are declared.
+  `Form1Writer::namespaces` tells which ones a statement needs.
+- The first type that XML can use as a name is the element of a subject; the
+  others are `rdf:type` properties.
+- A blank node that is used twice has an `rdf:nodeID` made from its content.
+- No literal changes. What RDF/XML cannot say, such as a property that ends in
+  `/1`, is a `Form1Error`.
+- `rdf:parseType="Collection"` has no place for a literal. The cells of a list
+  with literals are written with `rdf:first` and `rdf:rest`.
+
+`DocumentWriter` writes the layout of the EDM Council's
 [rdf-toolkit](https://github.com/edmcouncil/rdf-toolkit) 2.0 with the options
 that FIBO uses: an entity and a namespace declaration for each prefix, and
-blank nodes nested where they are used. It takes the ordered subjects of
-[`rdf-canonical-form`](https://crates.io/crates/rdf-canonical-form).
+blank nodes nested where they are used.
 
 - `PropertyNamespaces` and `DocumentPrefixes` collect the prefixes: those of
   the source (`Config::with_declared_prefixes`) and those the layout adds.
@@ -172,6 +209,9 @@ blank nodes nested where they are used. It takes the ordered subjects of
   the last triple's literal with `rdf:datatype`, or its syntax implied it. RDF
   counts a plain string and one of type `xsd:string` as one term, so the triple
   cannot tell. `LentTriple::datatype_origin` answers the same.
+- `RdfXmlReader::omissions` counts the comments and processing instructions that
+  are not in the graph, and tells where the first one is, so that a program can
+  warn before it writes a document without them.
 - `RdfXmlReader::declared_prefixes` lists the namespace prefixes of the document,
   each with its first binding, for a caller that writes them again. Ask for it
   with `Config::with_declared_prefixes`, which also sets how many bytes they may

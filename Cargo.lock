@@ -680,9 +680,9 @@ dependencies = [
 
 [[package]]
 name = "iri-namespace"
-version = "0.2.41"
+version = "0.2.43"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7da83aa465164506a8214e29568516d94d31a131ed39eeb2d87edcf248aaeb0"
+checksum = "2c800ed2a2d2a111c7cc3fbd1fcca6f43399b88d9d3baab0543664e13f06c689"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
@@ -1215,9 +1215,9 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rdf-canonical-form"
-version = "0.0.2"
+version = "0.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d055b2b33a174fbf3b68a32acb187f39631c1054d63c738e3df10ab016b3a71"
+checksum = "c0ddcce5419f9f29f89e75b3dba697427c79005af3ef659273ee0cea76430adf"
 dependencies = [
  "blake3",
  "futures-util",

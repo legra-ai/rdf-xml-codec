@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF
+    xmlns:ex="http://example.org/"
+    xmlns:it="http://www.w3.org/2005/11/its"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+    xmlns:default="http://default.example/"
+    rdf:version="1.2"
+    it:version="2.0">
+
+    <owl:Ontology rdf:about="http://example.org/"/>
+
+    <ex:Reviewed rdf:about="http://example.org/Account">
+        <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Class"/>
+        <rdfs:subClassOf rdf:resource="http://example.org/Agreement"/>
+        <rdfs:subClassOf>
+            <owl:Restriction>
+                <owl:onProperty rdf:resource="http://example.org/hasHolder"/>
+                <owl:someValuesFrom rdf:resource="http://example.org/Party"/>
+            </owl:Restriction>
+        </rdfs:subClassOf>
+        <rdfs:label xml:lang="en">account</rdfs:label>
+        <rdfs:label xml:lang="nl">rekening</rdfs:label>
+        <owl:unionOf rdf:parseType="Collection">
+            <rdf:Description rdf:about="http://example.org/A?x=1&amp;y=2"/>
+            <owl:Class>
+                <owl:complementOf rdf:resource="http://example.org/B"/>
+            </owl:Class>
+            <rdf:Description rdf:nodeID="c98bc2e62eae427a2"/>
+            <rdf:Description/>
+        </owl:unionOf>
+    </ex:Reviewed>
+
+    <rdf:Description rdf:about="http://example.org/list">
+        <default:hasOther rdf:nodeID="c98bc2e62eae427a2"/>
+        <ex:empty></ex:empty>
+        <ex:hebrew xml:lang="he" it:dir="rtl">x</ex:hebrew>
+        <ex:number rdf:datatype="http://www.w3.org/2001/XMLSchema#integer">01</ex:number>
+        <ex:oneOf rdf:parseType="Resource">
+            <rdf:first>one</rdf:first>
+            <rdf:rest rdf:parseType="Resource">
+            <rdf:first rdf:resource="http://example.org/two"/>
+            <rdf:rest rdf:parseType="Resource">
+            <rdf:first>
+                <rdf:Description>
+                    <ex:three>3</ex:three>
+                </rdf:Description>
+            </rdf:first>
+            <rdf:rest rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+            </rdf:rest>
+            </rdf:rest>
+        </ex:oneOf>
+        <ex:says rdf:parseType="Triple">
+            <rdf:Description rdf:about="http://example.org/s">
+                <ex:p rdf:resource="http://example.org/o"/>
+            </rdf:Description>
+        </ex:says>
+        <ex:text>a &lt; b &amp; "c" &gt; 'd'
+	second line&#xD;&#x85;&#xFEFF;</ex:text>
+        <ex:xml rdf:datatype="http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral">&lt;b xmlns:unused="http://unused.example/" xmlns="http://default.example/" xmlns:ex="http://example.org/" xmlns:it="http://www.w3.org/2005/11/its" xmlns:owl="http://www.w3.org/2002/07/owl#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"&gt;bold&lt;/b&gt;</ex:xml>
+    </rdf:Description>
+
+    <rdf:Description rdf:nodeID="c98bc2e62eae427a2">
+        <ex:v>1</ex:v>
+    </rdf:Description>
+
+</rdf:RDF>
