@@ -211,7 +211,7 @@ async fn rdf12_writer_checks_triple_depth_before_emitting_bytes() {
     let mut writer = Writer::new_rdf12(Vec::new(), bound(65536));
     assert!(matches!(
         writer.write(&triple).await,
-        Err(WriteError::Unsupported("triple term nesting exceeds 30"))
+        Err(WriteError::NestingLimit { limit: 30 })
     ));
     let doc = writer.finish().await.unwrap();
     assert!(

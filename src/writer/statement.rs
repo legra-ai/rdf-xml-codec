@@ -1,5 +1,6 @@
 //! Rendering one statement into the fragment, against the open node.
 
+use iri_rfc3987::Iri;
 use rdf_structural_model::{LiteralFacets, Subject, Term, Triple, XSD_STRING};
 
 use super::WriteError;
@@ -11,9 +12,10 @@ use crate::RDF_TYPE;
 /// The `xml` prefix is predeclared by XML and never bound in the writer's
 /// prefix map, whose RDF/XML syntax refuses reserved `xml` labels.
 const XML_LANG: &str = "xml:lang";
+/// How deep triple terms and anonymous nodes nest unless the caller decides.
 // The wrapper and two element levels per description must fit the default
 // reader's 64-element depth budget.
-const MAX_TRIPLE_TERM_DEPTH: usize = 30;
+pub(super) const DEFAULT_NESTING: usize = 30;
 
 /// How a property element is named: under a prefix in scope, or unprefixed
 /// with its own default namespace declaration.
@@ -47,6 +49,14 @@ impl<'a> ElementName<'a> {
         }
     }
 
+    /// The name as the start and end tags spell it.
+    fn qualified(self) -> String {
+        match self.prefix {
+            Some(prefix) => format!("{prefix}:{}", self.local),
+            None => self.local.to_owned(),
+        }
+    }
+
     fn put(self, fragment: &mut Fragment) -> Result<(), WriteError> {
         if let Some(prefix) = self.prefix {
             fragment.put(prefix)?;
@@ -61,14 +71,21 @@ pub(super) struct Renderer<'w> {
     fragment: &'w mut Fragment,
     names: &'w Names,
     rdf12: bool,
+    nesting: usize,
 }
 
 impl<'w> Renderer<'w> {
-    pub(super) const fn new(fragment: &'w mut Fragment, names: &'w Names, rdf12: bool) -> Self {
+    pub(super) const fn new(
+        fragment: &'w mut Fragment,
+        names: &'w Names,
+        rdf12: bool,
+        nesting: usize,
+    ) -> Self {
         Self {
             fragment,
             names,
             rdf12,
+            nesting,
         }
     }
 
@@ -135,6 +152,72 @@ impl<'w> Renderer<'w> {
             typed,
             first,
         })
+    }
+
+    /// Renders the start of a statement whose object is an anonymous node.
+    /// Reports how the open node changes, and the name of the property element
+    /// that holds the anonymous node.
+    pub(super) fn begin_anonymous<'t>(
+        &mut self,
+        subject: &'t Subject,
+        predicate: &Iri<String>,
+        node: &OpenNode,
+    ) -> Result<(NodeUpdate<'t>, String), WriteError> {
+        if node.holds(subject) {
+            if node.start_tag_open() {
+                self.fragment.put(">")?;
+            }
+            let element = self.anonymous_property(predicate, node.namespace())?;
+            return Ok((NodeUpdate::Element, element));
+        }
+        if node.is_open() {
+            self.close_node(node);
+        }
+        self.fragment.put("<")?;
+        self.fragment.put(&self.names.description)?;
+        self.subject(subject)?;
+        self.fragment.put(">")?;
+        let element = self.anonymous_property(predicate, None)?;
+        let update = NodeUpdate::Open {
+            subject,
+            typed: None,
+            first: FirstStatement::Element,
+        };
+        Ok((update, element))
+    }
+
+    /// The start tag of a property element that holds an anonymous node.
+    /// Returns the element's name.
+    pub(super) fn anonymous_property(
+        &mut self,
+        predicate: &Iri<String>,
+        node_namespace: Option<&str>,
+    ) -> Result<String, WriteError> {
+        self.fragment.ensure(predicate.as_str().len())?;
+        let property = self.names.property(predicate.as_str())?;
+        let name = ElementName::of(property, &self.names.node_prefix, node_namespace);
+        self.fragment.put("<")?;
+        name.put(self.fragment)?;
+        if let Some(namespace) = name.default_namespace {
+            self.fragment.attribute("xmlns", namespace)?;
+        }
+        self.fragment
+            .attribute(&self.names.parse_type, "Resource")?;
+        self.fragment.put(">")?;
+        Ok(name.qualified())
+    }
+
+    /// A property of an anonymous node, `depth` nodes deep.
+    pub(super) fn nested_property(
+        &mut self,
+        predicate: &Iri<String>,
+        object: &Term,
+        node_namespace: Option<&str>,
+        depth: usize,
+    ) -> Result<(), WriteError> {
+        self.fragment.ensure(predicate.as_str().len())?;
+        let property = self.names.property(predicate.as_str())?;
+        self.property(property, object, node_namespace, depth)
     }
 
     /// Ends the open node: an empty element while its start tag is open.
@@ -255,8 +338,10 @@ impl<'w> Renderer<'w> {
                 self.fragment.escape(literal.lexical(), Escape::Text)?;
             }
             Term::Triple(inner) if self.rdf12 => {
-                if depth == MAX_TRIPLE_TERM_DEPTH {
-                    return Err(WriteError::Unsupported("triple term nesting exceeds 30"));
+                if depth >= self.nesting {
+                    return Err(WriteError::NestingLimit {
+                        limit: self.nesting,
+                    });
                 }
                 self.fragment.attribute(&self.names.parse_type, "Triple")?;
                 self.fragment.put(">")?;
