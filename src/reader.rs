@@ -3,6 +3,8 @@
 use std::task::{Context, Poll, ready};
 
 use borrow_or_share::Bos;
+use iri_namespace::PrefixLabel;
+use iri_rfc3987::IriRef;
 use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DocumentPosition, Triple};
 use tokio::io::AsyncRead;
 
@@ -96,6 +98,20 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         T: Bos<str> + AsRef<str>,
     {
         blank_origin(blank.label())
+    }
+
+    /// The prefixes that the document has declared so far, in document
+    /// order, each with the namespace it was bound to first.
+    ///
+    /// A document may bind a prefix again on an inner element; later
+    /// bindings are not reported. The empty label is the default namespace.
+    /// The predeclared `xml` prefix is left out. Nothing is reported unless
+    /// [`Config::with_declared_prefixes`] asked for it, and the list is
+    /// complete once the reader has returned its last triple.
+    pub fn declared_prefixes(
+        &self,
+    ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
+        self.document.declared_prefixes()
     }
 
     /// Where the document could not be read further: the byte offset and

@@ -35,6 +35,8 @@ pub struct Config {
     pub(crate) max_event_bytes: usize,
     pub(crate) max_literal_bytes: usize,
     pub(crate) max_depth: usize,
+    pub(crate) max_id_bytes: Option<NonZeroUsize>,
+    pub(crate) max_prefix_bytes: Option<NonZeroUsize>,
     pub(crate) syntax: Syntax,
     pub(crate) xml_literals: XmlLiteralMode,
     memory: MemoryPlan,
@@ -50,6 +52,8 @@ impl Config {
             max_event_bytes: 128 * 1024,
             max_literal_bytes: 1024 * 1024,
             max_depth: 64,
+            max_id_bytes: None,
+            max_prefix_bytes: None,
             syntax: Syntax::Rdf12,
             xml_literals: XmlLiteralMode::PreserveNamespaces,
             memory: MemoryPlan::DEFAULT_PLAN,
@@ -83,6 +87,26 @@ impl Config {
     /// Set the maximum number of open XML elements in the parser.
     pub const fn with_max_depth(mut self, max_depth: NonZeroUsize) -> Self {
         self.max_depth = max_depth.get();
+        self
+    }
+
+    /// Set how many bytes of resolved `rdf:ID` values the reader may hold to
+    /// refuse a repeated one. By default this is the document byte budget,
+    /// so a caller that accepts documents of any size sets it.
+    pub const fn with_max_id_bytes(mut self, max_id_bytes: NonZeroUsize) -> Self {
+        self.max_id_bytes = Some(max_id_bytes);
+        self
+    }
+
+    /// Keep the prefixes that the document declares, in at most
+    /// `max_prefix_bytes`, for [`RdfXmlReader::declared_prefixes`]. A
+    /// document that declares more is refused with
+    /// [`Error::PrefixLimit`]. By default none are kept.
+    ///
+    /// [`RdfXmlReader::declared_prefixes`]: crate::RdfXmlReader::declared_prefixes
+    /// [`Error::PrefixLimit`]: crate::Error::PrefixLimit
+    pub const fn with_declared_prefixes(mut self, max_prefix_bytes: NonZeroUsize) -> Self {
+        self.max_prefix_bytes = Some(max_prefix_bytes);
         self
     }
 

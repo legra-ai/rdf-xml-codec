@@ -2,6 +2,7 @@
 
 mod declaration;
 mod declarations;
+mod declared;
 mod name_cache;
 mod scoped;
 
@@ -15,6 +16,7 @@ use quick_xml::name::QName;
 
 use self::declaration::NamespaceDeclaration;
 use self::declarations::Declarations;
+use self::declared::DeclaredPrefixes;
 use self::name_cache::NameCache;
 pub(crate) use self::scoped::Scoped;
 use crate::local_entities::LocalEntities;
@@ -45,6 +47,8 @@ pub(crate) struct NamespaceScopes {
     /// shared by the document context.
     base: Arc<Iri<String>>,
     names: NameCache,
+    /// The document's prefixes, when the caller asked for them.
+    declared: Option<DeclaredPrefixes>,
     /// Whether `names` may hold names of a document element that is closed
     /// or not yet open, possibly of an earlier document. The next start tag
     /// forgets those that its bindings expand differently.
@@ -77,13 +81,20 @@ impl Default for ScopeBuffers {
 
 impl NamespaceScopes {
     /// Relative namespace names resolve against the document `base`; the
-    /// name cache holds at most `name_cache` bytes.
-    pub(crate) fn new(base: &Iri<String>, name_cache: usize, buffers: ScopeBuffers) -> Self {
+    /// name cache holds at most `name_cache` bytes, and the document's
+    /// prefixes are kept in at most `declared` bytes, if at all.
+    pub(crate) fn new(
+        base: &Iri<String>,
+        name_cache: usize,
+        declared: Option<usize>,
+        buffers: ScopeBuffers,
+    ) -> Self {
         Self {
             declarations: Declarations::new(buffers.declarations),
             depth: 0,
             base: Arc::new(fragment_free(base).expect("an IRI without its fragment is an IRI")),
             names: buffers.names.limited(name_cache),
+            declared: declared.map(DeclaredPrefixes::new),
             names_unverified: true,
         }
     }
@@ -126,6 +137,10 @@ impl NamespaceScopes {
                 continue;
             };
             let declaration = NamespaceDeclaration::parse(prefix, &attr, entities)?;
+            if let (Some(declared), Some(namespace)) = (&mut self.declared, &declaration.namespace)
+            {
+                declared.record(&declaration.label, namespace)?;
+            }
             self.declarations.push(Scoped::new(
                 self.depth,
                 declaration.label,
@@ -138,6 +153,12 @@ impl NamespaceScopes {
             self.names.clear();
         }
         Ok(())
+    }
+
+    /// The first binding of every prefix so far, in document order; none
+    /// unless the caller asked for them.
+    pub(crate) fn declared(&self) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
+        self.declared.iter().flat_map(DeclaredPrefixes::iter)
     }
 
     /// Forget the remembered names that the current bindings expand
