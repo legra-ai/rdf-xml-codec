@@ -6,26 +6,19 @@ use super::Document;
 use crate::Error;
 use crate::emission::Ready;
 use crate::frame::Frame;
-use crate::statement::Statement;
 
 impl Document {
     pub(super) fn end(&mut self) -> Result<(), Error> {
         match self.frames.pop() {
             Some(Frame::TripleTerm(term)) => {
-                let captured = self.output.end_capture()?;
-                self.output.triple(Statement {
-                    triple: Triple::new(
-                        term.subject,
-                        term.predicate,
-                        Term::Triple(Box::new(captured.triple)),
-                    ),
-                    datatype: captured.datatype,
-                });
+                let (captured, datatype) = self.output.end_capture()?;
+                let object = Term::Triple(Box::new(captured));
+                self.output
+                    .triple(Triple::new(term.subject, term.predicate, object), datatype);
             }
             Some(Frame::Collection(collection)) => {
                 let link = collection.link(Term::Iri(self.rdf.nil()), &self.rdf.rest());
-                self.output
-                    .statement(Statement::resource(link), collection.identity);
+                self.output.statement(link, None, collection.identity);
             }
             Some(Frame::Property) => {
                 let entry = self.properties.close();
@@ -65,10 +58,8 @@ impl Document {
                     );
                 }
                 self.output.statement(
-                    Statement {
-                        triple: Triple::new(self.enclosing_subject(), predicate, object),
-                        datatype,
-                    },
+                    Triple::new(self.enclosing_subject(), predicate, object),
+                    datatype,
                     identity,
                 );
             }

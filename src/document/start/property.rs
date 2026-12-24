@@ -10,7 +10,6 @@ use crate::document::Document;
 use crate::frame::{
     Collection, Frame, Node, PropertyValue, StatementIdentity, TripleTerm, XmlLiteral,
 };
-use crate::statement::Statement;
 use crate::terms::{blank, fresh_blank, iri};
 use crate::{Error, RDF, Syntax, xml_literal};
 
@@ -170,11 +169,8 @@ impl Document {
         } else {
             let resource = fresh_blank(&self.config, &mut self.anonymous_nodes)?;
             self.output.statement(
-                Statement::resource(Triple::new(
-                    subject,
-                    predicate,
-                    Term::BlankNode(resource.clone()),
-                )),
+                Triple::new(subject, predicate, Term::BlankNode(resource.clone())),
+                None,
                 identity,
             );
             self.push_frame(Node::frame(context, Subject::BlankNode(resource)));

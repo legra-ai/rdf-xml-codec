@@ -31,7 +31,6 @@ mod local_entities;
 mod property_stack;
 mod reader;
 mod scopes;
-mod statement;
 mod terms;
 mod tokenizer;
 mod view;
