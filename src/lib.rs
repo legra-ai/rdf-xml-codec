@@ -47,7 +47,7 @@ pub use document_writer::{
 };
 pub use error::Error;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
-pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
+pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};
 pub use reader::{LentTriple, RdfXmlReader};
 pub use view::{
     BlankNodeView, IriView, LanguageView, LiteralView, NestedView, ObjectView, SubjectView,

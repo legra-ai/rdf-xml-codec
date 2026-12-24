@@ -142,7 +142,7 @@ impl Document {
                     "statement identity on a triple term property",
                 ));
             }
-            self.output.begin_capture();
+            self.output.begin_capture()?;
             self.push_frame(Frame::TripleTerm(Box::new(TripleTerm {
                 subject,
                 predicate,
@@ -170,6 +170,7 @@ impl Document {
             let resource = fresh_blank(&self.config, &mut self.anonymous_nodes)?;
             self.output.statement(
                 Triple::new(subject, predicate, Term::BlankNode(resource.clone())),
+                None,
                 identity,
             );
             self.push_frame(Node::frame(context, Subject::BlankNode(resource)));

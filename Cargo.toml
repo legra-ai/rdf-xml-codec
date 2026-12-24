@@ -25,7 +25,7 @@ thiserror = "2"
 iri-rfc3987 = "0.3.22"
 iri-namespace = "0.2.40"
 memory-budget = { version = "0.1.35", default-features = false }
-rdf-structural-model = "0.7.37"
+rdf-structural-model = "0.7.39"
 rdf-canonical-form = { version = "0.0.1", optional = true }
 rdf-reasoning = "2.23.11"
 quick-xml = "0.42.0"

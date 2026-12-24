@@ -168,6 +168,10 @@ blank nodes nested where they are used. It takes the ordered subjects of
   identifier, `rdf:parseType="Resource"`, a collection cell and so on. The labels
   of implied nodes cannot be written in a document, so a document's own labels
   never meet one.
+- `RdfXmlReader::datatype_origin` tells whether the document gave the datatype of
+  the last triple's literal with `rdf:datatype`, or its syntax implied it. RDF
+  counts a plain string and one of type `xsd:string` as one term, so the triple
+  cannot tell. `LentTriple::datatype_origin` answers the same.
 - `RdfXmlReader::declared_prefixes` lists the namespace prefixes of the document,
   each with its first binding, for a caller that writes them again. Ask for it
   with `Config::with_declared_prefixes`, which also sets how many bytes they may

@@ -1,7 +1,7 @@
 //! The handle a pull lends: the triple stays in the reader until it is read.
 
 use borrow_or_share::Bos;
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, Triple};
+use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatatypeOrigin, Triple};
 
 use crate::document::Document;
 use crate::terms::blank_origin;
@@ -25,6 +25,13 @@ impl<'a> LentTriple<'a> {
     #[must_use]
     pub fn triple(&self) -> Triple<&'a str> {
         self.document.lent()
+    }
+
+    /// Whether the document gave the datatype of the triple's literal, or its
+    /// syntax implied it. See [`super::RdfXmlReader::datatype_origin`].
+    #[must_use]
+    pub const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.document.datatype_origin()
     }
 
     /// Whether the document labelled `blank`, a node of this triple, or its

@@ -9,7 +9,7 @@ use std::num::NonZeroUsize;
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
 use quick_xml::events::Event;
-use rdf_structural_model::{Literal, Subject, Term, Triple};
+use rdf_structural_model::{DatatypeOrigin, Literal, Subject, Term, Triple};
 
 use crate::base::Base;
 use crate::datatype::LastDatatype;
@@ -243,6 +243,7 @@ impl Document {
             .map_err(|_| Error::Syntax("invalid XML literal datatype"))?;
         self.output.statement(
             Triple::new(literal.subject, literal.predicate, Term::Literal(object)),
+            Some(DatatypeOrigin::Implied),
             literal.identity,
         );
         Ok(())

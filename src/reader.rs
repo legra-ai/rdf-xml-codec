@@ -5,7 +5,9 @@ use std::task::{Context, Poll, ready};
 use borrow_or_share::Bos;
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DocumentPosition, Triple};
+use rdf_structural_model::{
+    BlankNodeId, BlankNodeOrigin, DatatypeOrigin, DocumentPosition, Triple,
+};
 use tokio::io::AsyncRead;
 
 pub use self::lent::LentTriple;
@@ -111,6 +113,23 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         T: Bos<str> + AsRef<str>,
     {
         blank_origin(blank.label())
+    }
+
+    /// Whether the document gave the datatype of the literal in the triple
+    /// returned last, or its syntax implied it. `None` without a literal.
+    ///
+    /// `rdf:datatype` is [`DatatypeOrigin::Written`]. The text of an element
+    /// without it, with or without a language or base direction, a property
+    /// attribute and `rdf:parseType="Literal"` are
+    /// [`DatatypeOrigin::Implied`]. RDF counts a plain string and one of type
+    /// `xsd:string` as one term, so the triple itself cannot tell.
+    ///
+    /// The literal is the object, or the object of the innermost triple term;
+    /// a triple has no other. The triples that `rdf:ID` and
+    /// `rdf:annotation` add have an answer of their own. If the content of a
+    /// triple term states one triple more than once, the first one counts.
+    pub const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.document.datatype_origin()
     }
 
     /// The prefixes that the document has declared so far, in document

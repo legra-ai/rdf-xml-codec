@@ -21,6 +21,8 @@ pub enum Error {
     XmlCanonical(#[from] rdf_reasoning::RdfXmlCanonicalError),
     #[error("RDF/XML input exceeds the {limit}-element nesting budget")]
     DepthLimit { limit: usize },
+    #[error("RDF/XML triple terms nest deeper than {limit}")]
+    TripleTermLimit { limit: usize },
     #[error("external XML entity {name} is never fetched")]
     ExternalEntity { name: String },
     #[error("external XML DTD subset is never fetched")]

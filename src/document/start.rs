@@ -147,11 +147,10 @@ impl Document {
             let name = element.name.into_iri();
             match self.output.vacant_ready() {
                 Some(slot) => *slot = Ready::Type(name),
-                None => self.output.triple(Triple::new(
-                    subject.clone(),
-                    self.rdf.type_().clone(),
-                    Term::Iri(name),
-                )),
+                None => self.output.triple(
+                    Triple::new(subject.clone(), self.rdf.type_().clone(), Term::Iri(name)),
+                    None,
+                ),
             }
         }
         if !element.attributes.properties.is_empty() {
@@ -173,12 +172,15 @@ impl Document {
                 let cell = fresh_blank(&self.config, &mut self.anonymous_nodes)?;
                 let link = collection.link(Term::BlankNode(cell.clone()), &self.rdf.rest());
                 self.output
-                    .statement(link, std::mem::take(&mut collection.identity));
-                self.output.triple(Triple::new(
-                    Subject::BlankNode(cell.clone()),
-                    self.rdf.first(),
-                    subject_term(&subject),
-                ));
+                    .statement(link, None, std::mem::take(&mut collection.identity));
+                self.output.triple(
+                    Triple::new(
+                        Subject::BlankNode(cell.clone()),
+                        self.rdf.first(),
+                        subject_term(&subject),
+                    ),
+                    None,
+                );
                 collection.tail = Some(cell);
             }
             _ => {}
