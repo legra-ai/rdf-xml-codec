@@ -1,7 +1,10 @@
-//! The RDF vocabulary IRIs the reader emits, parsed once per document.
+//! The RDF vocabulary IRIs the reader emits, each parsed once, when a
+//! document first needs it.
 //!
 //! Literal datatypes are included so that building a plain, language-tagged
 //! or directional literal never parses its datatype IRI again.
+
+use std::sync::OnceLock;
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{RDF_DIR_LANG_STRING, RDF_LANG_STRING, XSD_STRING};
@@ -13,19 +16,24 @@ use crate::{RDF, RDF_FIRST, RDF_NIL, RDF_REST, RDF_TYPE};
 /// Only the terms of ordinary node, property and literal syntax are held;
 /// list, reification, annotation, XML literal and directional terms occur
 /// rarely and are built on use, keeping the reader's resident state small.
+#[derive(Default)]
 pub(crate) struct Vocabulary {
-    pub(crate) type_: Iri<String>,
-    pub(crate) string: Iri<String>,
-    pub(crate) lang_string: Iri<String>,
+    type_: OnceLock<Iri<String>>,
+    string: OnceLock<Iri<String>>,
+    lang_string: OnceLock<Iri<String>>,
 }
 
 impl Vocabulary {
-    pub(crate) fn new() -> Self {
-        Self {
-            type_: Iri::known(RDF_TYPE),
-            string: Iri::known(XSD_STRING),
-            lang_string: Iri::known(RDF_LANG_STRING),
-        }
+    pub(crate) fn type_(&self) -> &Iri<String> {
+        self.type_.get_or_init(|| Iri::known(RDF_TYPE))
+    }
+
+    pub(crate) fn string(&self) -> &Iri<String> {
+        self.string.get_or_init(|| Iri::known(XSD_STRING))
+    }
+
+    pub(crate) fn lang_string(&self) -> &Iri<String> {
+        self.lang_string.get_or_init(|| Iri::known(RDF_LANG_STRING))
     }
 
     fn rdf(local: &str) -> Iri<String> {

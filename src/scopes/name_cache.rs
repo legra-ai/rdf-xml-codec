@@ -4,6 +4,8 @@ use crate::xml_name::ExpandedName;
 
 /// Distinct prefixed names remembered between namespace changes.
 const CAPACITY: usize = 32;
+/// Pointers to entries that the list grows by.
+const GROWTH: usize = 4;
 
 /// Prefixed XML names already validated and expanded under the current
 /// bindings, so a repeated name is neither re-validated nor re-parsed.
@@ -119,7 +121,11 @@ impl NameCache {
     pub(super) fn insert(&mut self, text: &str, name: &ExpandedName) -> Option<usize> {
         let count = self.entries.len();
         let entry_bytes = self.entry_bytes + Entry::heap_bytes(text, name);
-        let pointers = self.entries.capacity().max(count + 1) * size_of::<Box<Entry>>();
+        let capacity = match self.entries.capacity() {
+            full if full == count => count + GROWTH,
+            capacity => capacity,
+        };
+        let pointers = capacity * size_of::<Box<Entry>>();
         if count == CAPACITY || entry_bytes + pointers > self.max_bytes {
             return None;
         }
@@ -128,7 +134,7 @@ impl NameCache {
             hash: WrittenName::hash(text),
             text: text.into(),
         };
-        self.entries.reserve_exact(1);
+        self.entries.reserve_exact(capacity - count);
         self.entries.push(Box::new(Entry {
             key,
             name: name.clone(),
