@@ -235,16 +235,38 @@ impl Output {
         self.ready = Ready::Triple(triple);
     }
 
-    /// Empty the ready slot.
-    pub(crate) fn take_ready(&mut self) -> Ready {
-        std::mem::take(&mut self.ready)
+    /// Empty the ready slot in place, without moving what is in it.
+    #[inline]
+    pub(crate) fn clear_ready(&mut self) {
+        self.ready = Ready::Empty;
+    }
+
+    /// Move out the triple in the ready slot, if there is one of its own.
+    #[inline]
+    pub(crate) fn take_triple(&mut self) -> Option<Triple> {
+        if !matches!(self.ready, Ready::Triple(_)) {
+            return None;
+        }
+        match std::mem::take(&mut self.ready) {
+            Ready::Triple(triple) => Some(triple),
+            _ => None,
+        }
+    }
+
+    /// Move out the type in the ready slot, if there is one.
+    #[inline]
+    pub(crate) fn take_type(&mut self) -> Option<Iri<String>> {
+        match std::mem::take(&mut self.ready) {
+            Ready::Type(name) => Some(name),
+            _ => None,
+        }
     }
 
     /// Yield the next scheduled triple that is not captured by a triple term.
     /// The caller has taken what [`Self::ready`] gave.
     pub(crate) fn next(&mut self, rdf: &Vocabulary) -> Result<Option<Triple>, Error> {
         loop {
-            let triple = if let Ready::Triple(triple) = self.take_ready() {
+            let triple = if let Some(triple) = self.take_triple() {
                 triple
             } else {
                 let Some(emission) = self.pending.front_mut() else {

@@ -15,11 +15,29 @@ pub(crate) trait Pulled: Sized {
 }
 
 impl Pulled for Triple {
+    // Each arm builds its triple in the result: a triple is large to move.
+    #[inline]
     fn pull(document: &mut Document) -> Result<Option<Self>, Error> {
         match document.output.ready() {
-            // A triple moves straight from where it waits into the result.
             Ready::Empty => document.output.next(&document.rdf),
-            _ => document.take_ready().map(Some),
+            Ready::Triple(_) => Ok(document.output.take_triple()),
+            Ready::Property => {
+                document.output.clear_ready();
+                let node = Document::described(&document.frames);
+                let property = document.properties.closed_mut();
+                Ok(Some(Self::new(
+                    node.subject.clone(),
+                    property.take_predicate(),
+                    property.take_object(&document.rdf, &node.context)?,
+                )))
+            }
+            Ready::Type(_) => Ok(document.output.take_type().map(|name| {
+                Self::new(
+                    Document::described(&document.frames).subject.clone(),
+                    document.rdf.type_.clone(),
+                    Term::Iri(name),
+                )
+            })),
         }
     }
 }
@@ -44,29 +62,11 @@ impl Document {
     /// Drop the triple that was lent, if any.
     #[inline]
     pub(crate) fn release(&mut self) {
-        if std::mem::take(&mut self.lent) && matches!(self.output.take_ready(), Ready::Property) {
-            self.properties.closed_mut().forget();
-        }
-    }
-
-    fn take_ready(&mut self) -> Result<Triple, Error> {
-        match self.output.take_ready() {
-            Ready::Empty => unreachable!("a triple is ready"),
-            Ready::Triple(triple) => Ok(triple),
-            Ready::Property => {
-                let node = Self::described(&self.frames);
-                let property = self.properties.closed_mut();
-                Ok(Triple::new(
-                    node.subject.clone(),
-                    property.take_predicate(),
-                    property.take_object(&self.rdf, &node.context)?,
-                ))
+        if std::mem::take(&mut self.lent) {
+            if matches!(self.output.ready(), Ready::Property) {
+                self.properties.closed_mut().forget();
             }
-            Ready::Type(name) => Ok(Triple::new(
-                Self::described(&self.frames).subject.clone(),
-                self.rdf.type_.clone(),
-                Term::Iri(name),
-            )),
+            self.output.clear_ready();
         }
     }
 
