@@ -3,6 +3,10 @@
 mod end;
 mod start;
 
+use std::num::NonZeroUsize;
+
+use iri_namespace::PrefixLabel;
+use iri_rfc3987::IriRef;
 use quick_xml::events::Event;
 use rdf_structural_model::{Literal, Subject, Term, Triple};
 
@@ -70,10 +74,11 @@ impl Default for DocumentBuffers {
 
 impl Document {
     pub(crate) fn new(config: Config, buffers: DocumentBuffers) -> Self {
-        let ids = IdRegistry::new(config.max_bytes.get());
+        let ids = IdRegistry::new(config.max_id_bytes.unwrap_or(config.max_bytes).get());
         let scopes = NamespaceScopes::new(
             &config.base,
             config.memory_plan().name_cache,
+            config.max_prefix_bytes.map(NonZeroUsize::get),
             buffers.scopes,
         );
         Self {
@@ -106,6 +111,13 @@ impl Document {
             rdf: self.rdf,
             properties: self.properties.emptied(),
         }
+    }
+
+    /// The first binding of every prefix so far, when the caller asked.
+    pub(crate) fn declared_prefixes(
+        &self,
+    ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
+        self.scopes.declared()
     }
 
     /// Whether a completed triple waits to be yielded as it is.

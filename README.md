@@ -139,6 +139,10 @@ async fn print_triples(source: impl AsyncRead + Unpin) -> Result<(), Error> {
   identifier, `rdf:parseType="Resource"`, a collection cell and so on. The labels
   of implied nodes cannot be written in a document, so a document's own labels
   never meet one.
+- `RdfXmlReader::declared_prefixes` lists the namespace prefixes of the document,
+  each with its first binding, for a caller that writes them again. Ask for it
+  with `Config::with_declared_prefixes`, which also sets how many bytes they may
+  take.
 - `RdfXmlReader::error_position` is the byte offset and line of the XML event at
   which reading failed. It does not depend on how the input was divided into
   reads.
@@ -218,7 +222,8 @@ document and come on top of it:
 | Literal text and XML literals being collected | `with_state_limits`, 1 MiB per literal by default; exclusive canonicalization needs further copies |
 | State of the open elements: names, subjects, predicates, contexts, namespace declarations, triple terms | `with_max_depth`, 64 elements by default, each within the event limit |
 | Entity declarations | 1 MiB of expanded text per document, fixed |
-| All `rdf:ID` values seen | their bytes: the document byte budget; the set itself adds 80 bytes or more per ID, which are not counted |
+| All `rdf:ID` values seen | their bytes: `with_max_id_bytes`, by default the document byte budget; the set itself adds 80 bytes or more per ID, which are not counted |
+| The declared prefixes, when asked for | `with_declared_prefixes` |
 | Up to four scheduled results, four language contexts, the last datatype | fixed counts, each within the event limit |
 | Constant terms and the configured scope and base | constant, under 1 KiB |
 

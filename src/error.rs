@@ -11,6 +11,8 @@ pub enum Error {
     InputLimit { limit: usize },
     #[error("resolved rdf:ID values exceed the {limit}-byte document state budget")]
     IdLimit { limit: usize },
+    #[error("declared namespace prefixes exceed the {limit}-byte document state budget")]
+    PrefixLimit { limit: usize },
     #[error("XML event exceeds the {limit}-byte input budget")]
     EventLimit { limit: usize },
     #[error("RDF/XML lexical literal exceeds the {limit}-byte budget")]
