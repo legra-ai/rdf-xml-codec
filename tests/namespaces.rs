@@ -167,3 +167,35 @@ async fn predicates_without_an_element_name_are_typed_errors() {
         assert!(!xml.contains("Description"));
     }
 }
+
+/// Every element sees thousands of declarations, and the names outnumber
+/// what the reader remembers.
+#[tokio::test]
+async fn names_resolve_among_thousands_of_declarations() {
+    const COUNT: usize = 3000;
+    let declared: String = (0..COUNT)
+        .map(|number| format!(" xmlns:p{number}=\"urn:{number}:\""))
+        .collect();
+    let properties: String = (0..COUNT)
+        .map(|number| format!("<p{number}:p>x</p{number}:p>"))
+        .collect();
+    let xml = format!(
+        "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"{declared}>\
+         <rdf:Description rdf:about=\"urn:s\">{properties}\
+         <p7:literal rdf:parseType=\"Literal\" xmlns:p8=\"urn:inner:\"><a/></p7:literal>\
+         </rdf:Description></rdf:RDF>"
+    );
+    let triples = read_all(xml.as_bytes(), &config(1 << 20)).await.unwrap();
+    assert_eq!(triples.len(), COUNT + 1);
+    for (number, triple) in triples[..COUNT].iter().enumerate() {
+        assert_eq!(triple.predicate().as_str(), format!("urn:{number}:p"));
+    }
+    let Term::Literal(literal) = triples[COUNT].object() else {
+        panic!("an XML literal is a literal");
+    };
+    let expected = declared.replace("\"urn:8:\"", "\"urn:inner:\"");
+    assert_eq!(
+        literal.lexical(),
+        format!("<a xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"{expected}></a>")
+    );
+}
