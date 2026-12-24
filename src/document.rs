@@ -1,6 +1,7 @@
 //! Per-document parser state driven by one XML event at a time.
 
 mod end;
+mod ready;
 mod start;
 
 use std::num::NonZeroUsize;
@@ -21,6 +22,8 @@ use crate::scopes::{NamespaceScopes, ScopeBuffers};
 use crate::terms::{IdRegistry, check_text, checked_content, xml_whitespace};
 use crate::vocabulary::Vocabulary;
 use crate::{Config, Error};
+
+pub(crate) use self::ready::{Held, Pulled};
 
 /// Whether the document element has been completed.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -45,6 +48,8 @@ pub(crate) struct Document {
     datatypes: LastDatatype,
     properties: PropertyStack,
     languages: LanguageContexts,
+    /// Whether the ready triple was lent, so that the next pull drops it.
+    lent: bool,
 }
 
 /// The allocations that one document leaves for the next: empty but for the
@@ -97,6 +102,7 @@ impl Document {
             datatypes: LastDatatype::default(),
             properties: buffers.properties,
             languages: LanguageContexts::default(),
+            lent: false,
         }
     }
 
@@ -119,21 +125,6 @@ impl Document {
         &self,
     ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
         self.scopes.declared()
-    }
-
-    /// Whether a completed triple waits to be yielded as it is.
-    pub(crate) const fn has_ready_triple(&self) -> bool {
-        self.output.has_ready()
-    }
-
-    /// Move out the triple [`Self::has_ready_triple`] found.
-    pub(crate) fn take_ready_triple(&mut self) -> Triple {
-        self.output.take_ready()
-    }
-
-    /// The next completed triple, if one is scheduled.
-    pub(crate) fn next_triple(&mut self) -> Result<Option<Triple>, Error> {
-        self.output.next(&self.rdf)
     }
 
     /// Apply one XML event, scheduling the triples it completes.

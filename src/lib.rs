@@ -39,5 +39,5 @@ pub use config::{Config, Syntax, XmlLiteralMode};
 pub use error::Error;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
-pub use reader::RdfXmlReader;
+pub use reader::{LentTriple, RdfXmlReader};
 pub use writer::{WriteError, Writer};

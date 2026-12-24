@@ -137,6 +137,9 @@ unless the document sets `xml:base` around it.
 
 ## Beside the triples
 
+- `RdfXmlReader::lend_triple` lends the next triple instead of giving it. The
+  terms stay in the reader until the next pull, for a consumer that copies them
+  into its own store, and most triples then take fewer allocations.
 - `RdfXmlReader::blank_node_origin` tells whether the document labelled a blank
   node (`rdf:nodeID`) or its syntax implied it: a node element without
   identifier, `rdf:parseType="Resource"`, a collection cell and so on. The labels

@@ -117,13 +117,31 @@ impl StatementEmission {
     }
 }
 
+/// The oldest scheduled triple, when it was scheduled into an empty queue. One
+/// that the open elements hold the parts of stays in them until it is taken or
+/// lent.
+#[derive(Default)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "there is one per reader; boxing the common triple costs an allocation each"
+)]
+pub(crate) enum Ready {
+    #[default]
+    Empty,
+    /// A triple with its own parts.
+    Triple(Triple),
+    /// The property element that just ended, about the node around it.
+    Property,
+    /// The type, by this name, of the node element that just started.
+    Type(Iri<String>),
+}
+
 /// Scheduled emissions and the triple-term capture stack.
 #[derive(Default)]
 pub(crate) struct Output {
-    /// The oldest scheduled triple when it is a plain triple scheduled into
-    /// an empty queue, the common case: it waits here without touching the
-    /// heap. Later emissions queue behind it.
-    ready: Option<Triple>,
+    /// The common case waits here without touching the heap. Later emissions
+    /// queue behind it.
+    ready: Ready,
     // bounded: at most MAX_EMISSIONS_PER_EVENT; drained before the next event.
     pending: VecDeque<Emission>,
     // bounded: one slot per open triple-term property, at most the element depth limit.
@@ -140,17 +158,22 @@ impl Output {
     }
 
     pub(crate) fn triple(&mut self, triple: Triple) {
-        if self.ready.is_none() && self.pending.is_empty() {
-            self.ready = Some(triple);
+        if self.is_empty() {
+            self.ready = Ready::Triple(triple);
         } else {
             self.schedule(Emission::Triple(triple));
         }
     }
 
-    /// The empty ready slot, when a plain triple scheduled now may wait
-    /// there; the caller builds the triple in place.
-    pub(crate) fn vacant_ready(&mut self) -> Option<&mut Option<Triple>> {
-        (self.ready.is_none() && self.pending.is_empty()).then_some(&mut self.ready)
+    fn is_empty(&self) -> bool {
+        matches!(self.ready, Ready::Empty) && self.pending.is_empty()
+    }
+
+    /// The empty ready slot, when a triple scheduled now may wait there in
+    /// parts: a triple term needs it whole.
+    #[inline]
+    pub(crate) fn vacant_ready(&mut self) -> Option<&mut Ready> {
+        (self.is_empty() && self.captures.is_empty()).then_some(&mut self.ready)
     }
 
     pub(crate) fn statement(&mut self, triple: Triple, identity: StatementIdentity) {
@@ -197,21 +220,31 @@ impl Output {
             .ok_or(Error::Syntax("triple term content emits no triples"))
     }
 
-    /// Whether the next triple is ready to yield as it is: scheduled alone
-    /// and not captured by a triple term.
-    pub(crate) const fn has_ready(&self) -> bool {
-        self.ready.is_some() && self.captures.is_empty()
+    /// The next triple, if it is in the ready slot and to be yielded as it is:
+    /// no triple term captures it.
+    pub(crate) const fn ready(&self) -> &Ready {
+        if self.captures.is_empty() {
+            &self.ready
+        } else {
+            &Ready::Empty
+        }
     }
 
-    /// Move out the triple [`Self::has_ready`] found.
-    pub(crate) fn take_ready(&mut self) -> Triple {
-        self.ready.take().expect("a ready triple")
+    /// Hold `triple`, the next one, until it is lent.
+    pub(crate) fn hold(&mut self, triple: Triple) {
+        self.ready = Ready::Triple(triple);
+    }
+
+    /// Empty the ready slot.
+    pub(crate) fn take_ready(&mut self) -> Ready {
+        std::mem::take(&mut self.ready)
     }
 
     /// Yield the next scheduled triple that is not captured by a triple term.
+    /// The caller has taken what [`Self::ready`] gave.
     pub(crate) fn next(&mut self, rdf: &Vocabulary) -> Result<Option<Triple>, Error> {
         loop {
-            let triple = if let Some(triple) = self.ready.take() {
+            let triple = if let Ready::Triple(triple) = self.take_ready() {
                 triple
             } else {
                 let Some(emission) = self.pending.front_mut() else {

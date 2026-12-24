@@ -7,6 +7,7 @@ use super::Document;
 use crate::Error;
 use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
+use crate::emission::Ready;
 use crate::frame::{Frame, Node, PropertyValue};
 use crate::terms::{blank, fresh_blank, subject_term, xml_whitespace};
 use crate::xml_name::ExpandedName;
@@ -143,11 +144,15 @@ impl Document {
             {
                 return Err(Error::Syntax("reserved RDF node name"));
             }
-            self.output.triple(Triple::new(
-                subject.clone(),
-                self.rdf.type_.clone(),
-                Term::Iri(element.name.into_iri()),
-            ));
+            let name = element.name.into_iri();
+            match self.output.vacant_ready() {
+                Some(slot) => *slot = Ready::Type(name),
+                None => self.output.triple(Triple::new(
+                    subject.clone(),
+                    self.rdf.type_.clone(),
+                    Term::Iri(name),
+                )),
+            }
         }
         if !element.attributes.properties.is_empty() {
             self.output.attributes(

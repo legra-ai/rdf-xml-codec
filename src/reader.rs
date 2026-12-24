@@ -8,13 +8,15 @@ use iri_rfc3987::IriRef;
 use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DocumentPosition, Triple};
 use tokio::io::AsyncRead;
 
-use self::next_triple::NextTriple;
+pub use self::lent::LentTriple;
+use self::next_triple::Pull;
 
-use crate::document::{Document, Progress};
+use crate::document::{Document, Held, Progress, Pulled};
 use crate::terms::blank_origin;
 use crate::tokenizer::Tokenizer;
 use crate::{Config, Error, ReaderBuffers};
 
+mod lent;
 mod next_triple;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -81,7 +83,18 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     /// A scheduled triple moves straight from the emission queue to the
     /// caller; only a shortfall reads the next XML event.
     pub fn next_triple(&mut self) -> impl Future<Output = Result<Option<Triple>, Error>> + '_ {
-        NextTriple::new(self)
+        Pull::new(self)
+    }
+
+    /// Lend the next triple, borrowed from the reader until the next pull, or
+    /// `None` once the document is complete.
+    ///
+    /// The terms stay where the reader has them, so a triple costs fewer
+    /// allocations than with [`Self::next_triple`]. Both give the same triples
+    /// and errors, can be mixed, and treat a dropped call the same.
+    pub async fn lend_triple(&mut self) -> Result<Option<LentTriple<'_>>, Error> {
+        let held = Pull::<_, Held>::new(self).await?;
+        Ok(held.map(|Held| LentTriple::new(&self.document)))
     }
 
     /// Whether the document labelled `blank`, a node that this reader
@@ -136,7 +149,7 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     /// The next result reachable from the input already buffered, or
     /// `Pending` when the input window must be refilled first; no waker is
     /// registered, the caller refills.
-    fn poll_buffered(&mut self) -> Poll<Result<Option<Triple>, Error>> {
+    fn poll_buffered<T: Pulled>(&mut self) -> Poll<Result<Option<T>, Error>> {
         loop {
             if self.state == State::Failed {
                 return Poll::Ready(Err(Error::Failed));
@@ -144,12 +157,8 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
             if self.reading {
                 return Poll::Ready(Err(self.fail(Error::Interrupted)));
             }
-            // A lone ready triple moves straight into the result.
-            if self.document.has_ready_triple() {
-                return Poll::Ready(Ok(Some(self.document.take_ready_triple())));
-            }
-            match self.document.next_triple() {
-                Ok(Some(triple)) => return Poll::Ready(Ok(Some(triple))),
+            match T::pull(&mut self.document) {
+                Ok(Some(pulled)) => return Poll::Ready(Ok(Some(pulled))),
                 Ok(None) if self.state == State::Complete => return Poll::Ready(Ok(None)),
                 Ok(None) => {}
                 Err(error) => return Poll::Ready(Err(self.fail(error))),
