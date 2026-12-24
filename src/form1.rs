@@ -124,7 +124,7 @@ impl<'a> Form1Writer<'a> {
         xml.line(&format!("<{}", self.names.rdf("RDF")));
         xml.set_level(1);
         let mut lines = Vec::new();
-        for (label, namespace) in self.names.used() {
+        for (label, namespace) in self.used_prefixes() {
             lines.push(format!("xmlns:{label}=\"{}\"", Xml::attribute(namespace)?));
         }
         if self.has_rdf12 {
@@ -142,6 +142,12 @@ impl<'a> Form1Writer<'a> {
             xml.line(&line);
         }
         Ok(xml.take())
+    }
+
+    /// The prefixes of all names that were written so far with their
+    /// namespaces, in block order: those that [`Self::header`] declares.
+    pub fn used_prefixes(&self) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.names.used()
     }
 
     /// Whether the buffer has 64 KiB or more.
