@@ -10,8 +10,9 @@ use rdf_structural_model::{
 };
 use tokio::io::AsyncRead;
 
-pub use self::lent::LentTriple;
 use self::next_triple::Pull;
+pub(crate) use self::omissions::Omission;
+pub use self::{lent::LentTriple, omissions::Omissions};
 
 use crate::document::{Document, Held, Progress, Pulled};
 use crate::terms::blank_origin;
@@ -20,6 +21,7 @@ use crate::{Config, Error, ReaderBuffers};
 
 mod lent;
 mod next_triple;
+mod omissions;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum State {
@@ -49,6 +51,7 @@ pub struct RdfXmlReader<R> {
     source: Tokenizer<R>,
     document: Document,
     state: State,
+    omissions: Omissions,
     /// Where reading failed on the document itself.
     failed_at: Option<DocumentPosition>,
     /// Set while a call awaits the next XML event; still set on entry only
@@ -75,6 +78,7 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
             source,
             document: Document::new(config, buffers.document),
             state: State::Reading,
+            omissions: Omissions::default(),
             failed_at: None,
             reading: false,
         }
@@ -156,6 +160,13 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         self.failed_at
     }
 
+    /// The comments and processing instructions so far, which no triple tells
+    /// about. All of them are counted once the reader has returned `None`.
+    #[must_use]
+    pub const fn omissions(&self) -> Omissions {
+        self.omissions
+    }
+
     /// Drop the source and all state of its document, finished or not, and
     /// keep the buffers for another document.
     pub fn into_buffers(self) -> ReaderBuffers {
@@ -187,6 +198,9 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
             match self.handle_buffered_event() {
                 Ok(Some(Progress::Complete)) => self.state = State::Complete,
                 Ok(Some(Progress::Reading)) => {}
+                Ok(Some(Progress::Omitted(omission))) => {
+                    self.omissions.add(omission, self.source.position());
+                }
                 Ok(None) => return Poll::Pending,
                 Err(error) => return Poll::Ready(Err(self.fail(error))),
             }
