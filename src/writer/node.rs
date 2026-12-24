@@ -5,9 +5,8 @@
 //! subject and the bound namespace are capped by the fragment limit that
 //! admitted them, and at most [`MAX_ATTRIBUTES`] attribute names are kept.
 
-use rdf_structural_model::{BlankNodeId, Subject};
-
 use super::names::XmlQName;
+use crate::view::SubjectView;
 
 /// Property attributes remembered on one open start tag; later plain
 /// literals of the subject become property elements.
@@ -24,32 +23,28 @@ struct SubjectKey {
 }
 
 impl SubjectKey {
-    fn matches(&self, subject: &Subject) -> bool {
+    fn matches(&self, subject: SubjectView<'_>) -> bool {
         match subject {
-            Subject::Iri(iri) => !self.blank && self.text == iri.as_str(),
-            Subject::BlankNode(blank) => self.matches_blank(blank),
-            Subject::Extension(never) => match *never {},
+            SubjectView::Iri(iri) => !self.blank && self.text == iri.as_str(),
+            SubjectView::BlankNode(blank) => {
+                self.blank && self.text == blank.scope().as_str() && self.label == blank.label()
+            }
         }
     }
 
-    fn matches_blank(&self, blank: &BlankNodeId) -> bool {
-        self.blank && self.text == blank.scope().as_str() && self.label == blank.label()
-    }
-
-    fn set(&mut self, subject: &Subject) {
+    fn set(&mut self, subject: SubjectView<'_>) {
         self.text.clear();
         self.label.clear();
         match subject {
-            Subject::Iri(iri) => {
+            SubjectView::Iri(iri) => {
                 self.blank = false;
                 self.text.push_str(iri.as_str());
             }
-            Subject::BlankNode(blank) => {
+            SubjectView::BlankNode(blank) => {
                 self.blank = true;
                 self.text.push_str(blank.scope().as_str());
                 self.label.push_str(blank.label());
             }
-            Subject::Extension(never) => match *never {},
         }
     }
 }
@@ -85,7 +80,7 @@ pub(super) enum NodeUpdate<'t> {
     Attribute(XmlQName<'t>),
     /// A different subject opens a new node.
     Open {
-        subject: &'t Subject,
+        subject: SubjectView<'t>,
         typed: Option<XmlQName<'t>>,
         first: FirstStatement<'t>,
     },
@@ -103,7 +98,7 @@ pub(super) enum FirstStatement<'t> {
 
 impl OpenNode {
     /// Whether `subject` is the open node's subject.
-    pub(super) fn holds(&self, subject: &Subject) -> bool {
+    pub(super) fn holds(&self, subject: SubjectView<'_>) -> bool {
         self.open && self.subject.matches(subject)
     }
 

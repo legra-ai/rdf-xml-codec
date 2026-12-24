@@ -4,12 +4,11 @@
 //! properties of a node without an identifier, so a node costs one element
 //! level and its properties can arrive one at a time.
 
-use iri_rfc3987::Iri;
-use rdf_structural_model::{Subject, Term};
 use tokio::io::AsyncWrite;
 
 use super::statement::Renderer;
 use super::{WriteError, Writer};
+use crate::view::{IriView, ObjectView, SubjectView};
 
 /// The property elements that hold the open anonymous nodes, outermost first.
 #[derive(Default)]
@@ -49,10 +48,10 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     /// Everything that [`Self::write`] refuses in a subject or predicate, and
     /// [`WriteError::NestingLimit`] when [`Self::with_nesting_limit`] allows
     /// no nesting.
-    pub async fn begin_anonymous(
+    pub async fn begin_anonymous<'a>(
         &mut self,
-        subject: &Subject,
-        predicate: &Iri<String>,
+        subject: impl Into<SubjectView<'a>>,
+        predicate: impl Into<IriView<'a>>,
     ) -> Result<(), WriteError> {
         self.require_idle()?;
         if self.nesting == 0 {
@@ -60,7 +59,8 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         }
         self.fragment.clear();
         let mut renderer = Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting);
-        let (update, element) = renderer.begin_anonymous(subject, predicate, &self.node)?;
+        let (update, element) =
+            renderer.begin_anonymous(subject.into(), predicate.into(), &self.node)?;
         self.node.apply(update, &self.names.node_prefix);
         self.anonymous.elements.push(element);
         self.deliver().await
@@ -74,9 +74,9 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     /// [`WriteError::NoAnonymousNode`] without an open node, and
     /// [`WriteError::NestingLimit`] when as many are open as
     /// [`Self::with_nesting_limit`] allows.
-    pub async fn begin_nested_anonymous(
+    pub async fn begin_nested_anonymous<'a>(
         &mut self,
-        predicate: &Iri<String>,
+        predicate: impl Into<IriView<'a>>,
     ) -> Result<(), WriteError> {
         self.require_running()?;
         if self.anonymous.depth()? >= self.nesting {
@@ -86,7 +86,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         }
         self.fragment.clear();
         let element = Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting)
-            .anonymous_property(predicate, self.node.namespace())?;
+            .anonymous_property(predicate.into(), self.node.namespace())?;
         self.anonymous.elements.push(element);
         self.deliver().await
     }
@@ -97,17 +97,17 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     ///
     /// [`WriteError::NoAnonymousNode`] without an open node, and everything
     /// that [`Self::write`] refuses in a predicate or object.
-    pub async fn write_property(
+    pub async fn write_property<'a>(
         &mut self,
-        predicate: &Iri<String>,
-        object: &Term,
+        predicate: impl Into<IriView<'a>>,
+        object: impl Into<ObjectView<'a>>,
     ) -> Result<(), WriteError> {
         self.require_running()?;
         let depth = self.anonymous.depth()?;
         self.fragment.clear();
         Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting).nested_property(
-            predicate,
-            object,
+            predicate.into(),
+            &object.into(),
             self.node.namespace(),
             depth,
         )?;

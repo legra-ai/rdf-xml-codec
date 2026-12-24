@@ -4,7 +4,6 @@ use std::num::NonZeroUsize;
 
 use iri_namespace::PrefixMap;
 use iri_rfc3987::Iri;
-use rdf_structural_model::Triple;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use self::anonymous::AnonymousNodes;
@@ -12,6 +11,7 @@ use self::fragment::Fragment;
 use self::names::Names;
 use self::node::OpenNode;
 use self::statement::{DEFAULT_NESTING, Renderer};
+use crate::view::TripleView;
 
 mod anonymous;
 mod fragment;
@@ -152,11 +152,14 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     }
 
     /// Render one triple and await its complete delivery to the sink.
-    pub async fn write(&mut self, triple: &Triple) -> Result<(), WriteError> {
+    ///
+    /// Takes a [`TripleView`] of the caller's own text, or a reference to a
+    /// structural triple.
+    pub async fn write<'a>(&mut self, triple: impl Into<TripleView<'a>>) -> Result<(), WriteError> {
         self.require_idle()?;
         self.fragment.clear();
         let update = Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting)
-            .statement(triple, &self.node)?;
+            .statement(&triple.into(), &self.node)?;
         self.node.apply(update, &self.names.node_prefix);
         self.deliver().await
     }

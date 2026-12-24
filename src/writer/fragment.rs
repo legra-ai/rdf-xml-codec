@@ -2,9 +2,9 @@
 
 use iri_namespace::LocalGrammar;
 use iri_rfc3987::Iri;
-use rdf_structural_model::BlankNodeId;
 
 use super::WriteError;
+use crate::view::BlankNodeView;
 
 /// How a byte is treated when escaping XML character data.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -170,9 +170,9 @@ impl Fragment {
 
     /// ` name="b<scope>_<label>"`, a document-wide blank identifier, or
     /// ` name="<label>"` for a preserved label.
-    pub(super) fn blank(&mut self, name: &str, blank: &BlankNodeId) -> Result<(), WriteError> {
+    pub(super) fn blank(&mut self, name: &str, blank: BlankNodeView<'_>) -> Result<(), WriteError> {
         if let Some(scope) = &self.preserved {
-            if blank.scope() != scope {
+            if blank.scope().as_str() != scope.as_str() {
                 return Err(WriteError::BlankNodeScope);
             }
             if LocalGrammar::NcName.validate(blank.label()).is_err() {
