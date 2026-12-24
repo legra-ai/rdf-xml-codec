@@ -2,19 +2,19 @@
 
 use iri_namespace::PrefixMap;
 use rdf_canonical_form::{NodeId, Property, SubjectTree, Value};
-use rdf_structural_model::{Literal, LiteralFacets, Subject, Term, Triple};
+use rdf_structural_model::Subject;
 
-use crate::{ITS, RDF, RDF_TYPE};
+use crate::{RDF, RDF_TYPE};
 
 mod error;
 mod names;
+mod terms;
 mod xml;
 
 pub use error::Form1Error;
 use names::Names;
 use xml::Xml;
 
-const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 
 /// Writes a graph as one RDF/XML document in canonical form 1.
@@ -39,6 +39,29 @@ pub struct Form1Writer<'a> {
     is_empty: bool,
     has_rdf12: bool,
     has_direction: bool,
+}
+
+/// Something that is left to write.
+#[derive(Debug, Clone, Copy)]
+enum Task<'t> {
+    Node(NodeId),
+    /// The values of a property from `next` on, except for the type `hidden`,
+    /// which the element name says.
+    Property {
+        property: &'t Property,
+        hidden: Option<&'t str>,
+        next: usize,
+    },
+    /// A member of a collection of resources.
+    Member(&'t Value),
+    /// The first value of a cell.
+    First(&'t Value),
+    /// The start of the next cell.
+    Rest,
+    /// The end of the last cell.
+    Nil,
+    /// The end of the innermost element.
+    End,
 }
 
 impl<'a> Form1Writer<'a> {
@@ -68,29 +91,6 @@ impl<'a> Form1Writer<'a> {
         })
     }
 
-    /// Call `see` with every namespace that a document with `triple` may need
-    /// a prefix for: those of element names. Any other IRI is written in full.
-    pub fn namespaces(triple: &Triple, see: &mut dyn FnMut(&str)) {
-        if let Some((namespace, _)) = Names::split(triple.predicate().as_str()) {
-            see(namespace);
-        }
-        match triple.object() {
-            Term::Iri(iri) if triple.predicate().as_str() == RDF_TYPE => {
-                if let Some((namespace, _)) = Names::split(iri.as_str()) {
-                    see(namespace);
-                }
-            }
-            Term::Literal(literal) => {
-                if let LiteralFacets::Directional { .. } = literal.metadata().facets() {
-                    see(ITS);
-                }
-            }
-            Term::Triple(nested) => Self::namespaces(nested, see),
-            Term::Iri(_) | Term::BlankNode(_) => {}
-            Term::Extension(never) => match *never {},
-        }
-    }
-
     /// Write a top-level subject with everything nested in it.
     ///
     /// # Errors
@@ -100,7 +100,17 @@ impl<'a> Form1Writer<'a> {
         self.is_empty = false;
         self.xml.blank_line();
         self.xml.set_level(1);
-        self.node(tree, tree.top())
+        // Nodes nest as deep as the input has them, so what is left to do is on
+        // the heap.
+        // bounded: a few per property and list member of the subject.
+        let mut open = vec![Task::Node(tree.top())];
+        while let Some(task) = open.pop() {
+            let start = open.len();
+            self.write(tree, task, &mut open)?;
+            // They were added in the order of the text, and the last is next.
+            open[start..].reverse();
+        }
+        Ok(())
     }
 
     /// Write everything after the last subject.
@@ -162,8 +172,48 @@ impl<'a> Form1Writer<'a> {
         self.xml.take()
     }
 
+    fn write<'t>(
+        &mut self,
+        tree: &'t SubjectTree,
+        task: Task<'t>,
+        open: &mut Vec<Task<'t>>,
+    ) -> Result<(), Form1Error> {
+        match task {
+            Task::Node(node) => self.node(tree, node, open),
+            Task::Property {
+                property,
+                hidden,
+                next,
+            } => self.property(tree, property, hidden, next, open),
+            Task::Member(member) => self.member(member, open),
+            Task::First(member) => {
+                let first = self.names.rdf("first");
+                self.value(tree, &first, member, open)
+            }
+            Task::Rest => {
+                let rest = self.names.rdf("rest");
+                let mut tag = rest.clone();
+                self.names.reference(&mut tag, "parseType", "Resource")?;
+                self.xml.start_level(&tag, rest)
+            }
+            Task::Nil => {
+                let rest = self.names.rdf("rest");
+                self.leaf(&rest, "resource", RDF_NIL)
+            }
+            Task::End => {
+                self.xml.end();
+                Ok(())
+            }
+        }
+    }
+
     /// Write a node element.
-    fn node(&mut self, tree: &SubjectTree, node: NodeId) -> Result<(), Form1Error> {
+    fn node<'t>(
+        &mut self,
+        tree: &'t SubjectTree,
+        node: NodeId,
+        open: &mut Vec<Task<'t>>,
+    ) -> Result<(), Form1Error> {
         let kind = self.element_type(tree, node)?;
         let name = match kind {
             Some((_, ref name)) => name.clone(),
@@ -186,17 +236,44 @@ impl<'a> Form1Writer<'a> {
             return Ok(());
         }
         self.xml.start(&tag, name)?;
-        for property in rest {
-            let is_type = property.predicate().as_str() == RDF_TYPE;
-            let name = self.names.property(property.predicate())?;
-            for value in property.values() {
-                match value {
-                    Value::Iri(iri) if is_type && hidden == Some(iri.as_str()) => {}
-                    _ => self.value(tree, &name, value)?,
-                }
+        open.extend(rest.map(|property| Task::Property {
+            property,
+            hidden,
+            next: 0,
+        }));
+        open.push(Task::End);
+        Ok(())
+    }
+
+    /// Write the values of a property from `next` on, up to and including the
+    /// first one that has something nested in it.
+    fn property<'t>(
+        &mut self,
+        tree: &'t SubjectTree,
+        property: &'t Property,
+        hidden: Option<&'t str>,
+        next: usize,
+        open: &mut Vec<Task<'t>>,
+    ) -> Result<(), Form1Error> {
+        let is_type = property.predicate().as_str() == RDF_TYPE;
+        let name = self.names.property(property.predicate())?;
+        for (at, value) in property.values().iter().enumerate().skip(next) {
+            if let Value::Iri(iri) = value
+                && is_type
+                && hidden == Some(iri.as_str())
+            {
+                continue;
+            }
+            self.value(tree, &name, value, open)?;
+            if matches!(value, Value::Node(_)) {
+                open.push(Task::Property {
+                    property,
+                    hidden,
+                    next: at + 1,
+                });
+                break;
             }
         }
-        self.xml.end();
         Ok(())
     }
 
@@ -232,7 +309,13 @@ impl<'a> Form1Writer<'a> {
     }
 
     /// Write one property element.
-    fn value(&mut self, tree: &SubjectTree, name: &str, value: &Value) -> Result<(), Form1Error> {
+    fn value<'t>(
+        &mut self,
+        tree: &'t SubjectTree,
+        name: &str,
+        value: &'t Value,
+        open: &mut Vec<Task<'t>>,
+    ) -> Result<(), Form1Error> {
         match value {
             Value::Iri(iri) => self.leaf(name, "resource", iri.as_str()),
             Value::Label(node) => self.leaf(name, "nodeID", node.label()),
@@ -240,13 +323,17 @@ impl<'a> Form1Writer<'a> {
             Value::Triple(triple) => self.triple(name, triple),
             Value::Node(node) => match tree.collection(*node) {
                 Some(Ok(members)) if members.iter().any(|it| Self::needs_cell(it)) => {
-                    self.cells(tree, name, &members)
+                    self.cells(name, &members, open)
                 }
-                Some(Ok(members)) => self.members(tree, name, &members),
+                Some(Ok(members)) => {
+                    self.start_as(name, "Collection")?;
+                    open.extend(members.into_iter().map(Task::Member));
+                    open.push(Task::End);
+                    Ok(())
+                }
                 _ => {
                     self.xml.start(name, name.to_owned())?;
-                    self.node(tree, *node)?;
-                    self.xml.end();
+                    open.extend([Task::Node(*node), Task::End]);
                     Ok(())
                 }
             },
@@ -258,115 +345,42 @@ impl<'a> Form1Writer<'a> {
         matches!(member, Value::Literal(_) | Value::Triple(_))
     }
 
-    /// A list of resources.
-    fn members(
+    /// Write a member of a list of resources.
+    fn member<'t>(
         &mut self,
-        tree: &SubjectTree,
-        name: &str,
-        members: &[&Value],
+        member: &'t Value,
+        open: &mut Vec<Task<'t>>,
     ) -> Result<(), Form1Error> {
-        self.start_as(name, "Collection")?;
         let description = self.names.rdf("Description");
-        for member in members {
-            match member {
-                Value::Iri(iri) => self.leaf(&description, "about", iri.as_str())?,
-                Value::Label(node) => self.leaf(&description, "nodeID", node.label())?,
-                Value::Node(node) => self.node(tree, *node)?,
-                Value::Literal(_) | Value::Triple(_) => unreachable!("such a list has cells"),
+        match member {
+            Value::Iri(iri) => self.leaf(&description, "about", iri.as_str()),
+            Value::Label(node) => self.leaf(&description, "nodeID", node.label()),
+            Value::Node(node) => {
+                open.push(Task::Node(*node));
+                Ok(())
             }
+            Value::Literal(_) | Value::Triple(_) => unreachable!("such a list has cells"),
         }
-        self.xml.end();
-        Ok(())
     }
 
     /// A list with literals: every cell is written, but without more
     /// indentation, so that one more member is one more pair of lines and one
     /// more end tag.
-    fn cells(
+    fn cells<'t>(
         &mut self,
-        tree: &SubjectTree,
         name: &str,
-        members: &[&Value],
+        members: &[&'t Value],
+        open: &mut Vec<Task<'t>>,
     ) -> Result<(), Form1Error> {
-        let (first, rest) = (self.names.rdf("first"), self.names.rdf("rest"));
         self.start_as(name, "Resource")?;
         for (at, member) in members.iter().enumerate() {
             if at > 0 {
-                let mut tag = rest.clone();
-                self.names.reference(&mut tag, "parseType", "Resource")?;
-                self.xml.start_level(&tag, rest.clone())?;
+                open.push(Task::Rest);
             }
-            self.value(tree, &first, member)?;
+            open.push(Task::First(member));
         }
-        self.leaf(&rest, "resource", RDF_NIL)?;
-        for _ in 1..members.len() {
-            self.xml.end();
-        }
-        self.xml.end();
+        open.push(Task::Nil);
+        open.extend(members.iter().map(|_| Task::End));
         Ok(())
-    }
-
-    fn literal(&mut self, name: &str, literal: &Literal<String>) -> Result<(), Form1Error> {
-        let mut tag = name.to_owned();
-        let datatype = literal.metadata().datatype().as_str();
-        match literal.metadata().facets() {
-            LiteralFacets::None if datatype == XSD_STRING => {}
-            LiteralFacets::None => self.names.reference(&mut tag, "datatype", datatype)?,
-            LiteralFacets::Language(language) => {
-                Xml::append(&mut tag, "xml:lang", language.as_str())?;
-            }
-            LiteralFacets::Directional {
-                language,
-                direction,
-            } => {
-                Xml::append(&mut tag, "xml:lang", language.as_str())?;
-                let its = self.names.prefix(ITS)?;
-                Xml::append(&mut tag, &format!("{its}:dir"), direction.as_str())?;
-                (self.has_rdf12, self.has_direction) = (true, true);
-            }
-        }
-        let text = Xml::text(literal.lexical())?;
-        self.xml.line(&format!("<{tag}>{text}</{name}>"));
-        Ok(())
-    }
-
-    /// A triple term: a node element with one property element.
-    fn triple(&mut self, name: &str, triple: &Triple) -> Result<(), Form1Error> {
-        self.has_rdf12 = true;
-        self.start_as(name, "Triple")?;
-        let description = self.names.rdf("Description");
-        let mut tag = description.clone();
-        match triple.subject() {
-            Subject::Iri(iri) => self.names.reference(&mut tag, "about", iri.as_str())?,
-            Subject::BlankNode(node) => self.names.reference(&mut tag, "nodeID", node.label())?,
-            Subject::Extension(never) => match *never {},
-        }
-        self.xml.start(&tag, description)?;
-        let name = self.names.property(triple.predicate())?;
-        match triple.object() {
-            Term::Iri(iri) => self.leaf(&name, "resource", iri.as_str())?,
-            Term::BlankNode(node) => self.leaf(&name, "nodeID", node.label())?,
-            Term::Literal(literal) => self.literal(&name, literal)?,
-            Term::Triple(nested) => self.triple(&name, nested)?,
-            Term::Extension(never) => match *never {},
-        }
-        self.xml.end();
-        self.xml.end();
-        Ok(())
-    }
-
-    /// An empty element with one attribute.
-    fn leaf(&mut self, name: &str, attribute: &str, value: &str) -> Result<(), Form1Error> {
-        let mut tag = name.to_owned();
-        self.names.reference(&mut tag, attribute, value)?;
-        self.xml.line(&format!("<{tag}/>"));
-        Ok(())
-    }
-
-    /// Start a property element with an `rdf:parseType`.
-    fn start_as(&mut self, name: &str, parse_type: &str) -> Result<(), Form1Error> {
-        let mut tag = name.to_owned();
-        self.names.reference(&mut tag, "parseType", parse_type)?;
-        self.xml.start(&tag, name.to_owned())
     }
 }

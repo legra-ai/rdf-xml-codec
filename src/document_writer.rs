@@ -9,10 +9,10 @@
 
 use std::borrow::Cow;
 
-use iri_namespace::{RdfToolkitName, RdfToolkitNameError};
+use iri_namespace::RdfToolkitNameError;
 use iri_rfc3987::Iri;
 use rdf_canonical_form::{NodeId, Property, SubjectTree, Value};
-use rdf_structural_model::{Literal, LiteralFacets, Subject};
+use rdf_structural_model::Subject;
 
 use crate::RDF_TYPE;
 
@@ -20,6 +20,7 @@ mod error;
 mod escape;
 mod indented;
 mod prefixes;
+mod terms;
 
 use self::indented::IndentedXml;
 pub use self::{
@@ -29,7 +30,6 @@ pub use self::{
 
 const RDF_DESCRIPTION: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#Description";
 const OWL_THING: &str = "http://www.w3.org/2002/07/owl#Thing";
-const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 
 /// The types that name the element of a subject even if it has others.
 const ELEMENT_TYPES: [&str; 3] = [
@@ -57,10 +57,30 @@ pub struct DocumentWriter<'a> {
 }
 
 /// The element of a subject.
-struct Element {
+struct Element<'t> {
     name: Cow<'static, str>,
     /// The type that the name stands for.
-    kind: Option<String>,
+    kind: Option<&'t str>,
+}
+
+/// Something that is left to write.
+#[derive(Debug, Clone, Copy)]
+enum Task<'t> {
+    Node(NodeId),
+    /// The values of a property of `node` from `next` on, except for the type
+    /// `hidden`, which the element name says.
+    Property {
+        node: NodeId,
+        property: &'t Property,
+        hidden: Option<&'t str>,
+        next: usize,
+    },
+    /// A member of a collection.
+    Member(&'t Value),
+    /// The end of the innermost element.
+    End,
+    /// The end of the element of a top-level subject.
+    EndSubject,
 }
 
 impl<'a> DocumentWriter<'a> {
@@ -130,7 +150,17 @@ impl<'a> DocumentWriter<'a> {
     /// Every variant of [`DocumentError`] but those about prefixes: what the
     /// layout would change or leave out is an error.
     pub fn subject(&mut self, tree: &SubjectTree) -> Result<(), DocumentError> {
-        self.node(tree, tree.top())
+        // Nodes nest as deep as the input has them, so what is left to do is on
+        // the heap.
+        // bounded: a few per property and list member of the subject.
+        let mut open = vec![Task::Node(tree.top())];
+        while let Some(task) = open.pop() {
+            let start = open.len();
+            self.write(tree, task, &mut open)?;
+            // They were added in the order of the text, and the last is next.
+            open[start..].reverse();
+        }
+        Ok(())
     }
 
     /// Write everything after the last subject.
@@ -150,7 +180,31 @@ impl<'a> DocumentWriter<'a> {
         self.xml.take()
     }
 
-    fn node(&mut self, tree: &SubjectTree, node: NodeId) -> Result<(), DocumentError> {
+    fn write<'t>(
+        &mut self,
+        tree: &'t SubjectTree,
+        task: Task<'t>,
+        open: &mut Vec<Task<'t>>,
+    ) -> Result<(), DocumentError> {
+        match task {
+            Task::Node(node) => self.node(tree, node, open)?,
+            Task::Property { .. } => self.property(tree, task, open)?,
+            Task::Member(member) => self.member(tree, member, open)?,
+            Task::End => self.xml.end_element(),
+            Task::EndSubject => {
+                self.xml.end_element();
+                self.xml.end_line();
+            }
+        }
+        Ok(())
+    }
+
+    fn node<'t>(
+        &mut self,
+        tree: &'t SubjectTree,
+        node: NodeId,
+        open: &mut Vec<Task<'t>>,
+    ) -> Result<(), DocumentError> {
         let element = self.element(tree, node)?;
         self.xml.start_element(element.name);
         let subject = tree.subject(node);
@@ -158,23 +212,32 @@ impl<'a> DocumentWriter<'a> {
             let name = self.table.names().subject(iri.as_str());
             self.reference("about", iri, NameRole::Subject, name)?;
         }
-        for property in tree.properties(node) {
+        open.extend(tree.properties(node).iter().map(|property| {
             let hidden = match property.predicate().as_str() {
-                RDF_TYPE => element.kind.as_deref(),
+                RDF_TYPE => element.kind,
                 _ => None,
             };
-            self.property(tree, subject, property, hidden)?;
-        }
-        self.xml.end_element();
-        if matches!(subject, Subject::Iri(_)) {
-            self.xml.end_line();
-        }
+            Task::Property {
+                node,
+                property,
+                hidden,
+                next: 0,
+            }
+        }));
+        open.push(match subject {
+            Subject::Iri(_) => Task::EndSubject,
+            _ => Task::End,
+        });
         Ok(())
     }
 
     /// The type that names the element of a subject: one of the three
     /// special ones, or else the only one.
-    fn element(&self, tree: &SubjectTree, node: NodeId) -> Result<Element, DocumentError> {
+    fn element<'t>(
+        &self,
+        tree: &'t SubjectTree,
+        node: NodeId,
+    ) -> Result<Element<'t>, DocumentError> {
         let types = tree
             .properties(node)
             .iter()
@@ -204,7 +267,7 @@ impl<'a> DocumentWriter<'a> {
                     let name = Self::qualified(name);
                     return Ok(Element {
                         name,
-                        kind: Some(kind.to_owned()),
+                        kind: Some(kind),
                     });
                 }
                 // Without a prefix the type is written as a property.
@@ -220,22 +283,32 @@ impl<'a> DocumentWriter<'a> {
         })
     }
 
-    /// Write one element per value, except for the value `hidden`.
-    fn property(
+    /// Write one element per value, up to and including the first one that
+    /// has something nested in it.
+    fn property<'t>(
         &mut self,
-        tree: &SubjectTree,
-        subject: &Subject,
-        property: &Property,
-        hidden: Option<&str>,
+        tree: &'t SubjectTree,
+        task: Task<'t>,
+        open: &mut Vec<Task<'t>>,
     ) -> Result<(), DocumentError> {
+        let Task::Property {
+            node,
+            property,
+            hidden,
+            next,
+        } = task
+        else {
+            return Ok(());
+        };
+        let subject = || Self::named(tree.subject(node));
         let predicate = property.predicate().as_str();
         let name = self.element_name(predicate, NameRole::Property)?;
         let name = Self::qualified(name);
-        for value in property.values() {
+        for (at, value) in property.values().iter().enumerate().skip(next) {
             match value {
                 Value::Label(_) | Value::Triple(_) => {
                     return Err(DocumentError::NotInLayout {
-                        subject: Self::named(subject),
+                        subject: subject(),
                         property: predicate.to_owned(),
                     });
                 }
@@ -251,120 +324,62 @@ impl<'a> DocumentWriter<'a> {
                     self.literal(literal)?;
                     self.xml.end_element();
                 }
-                Value::Node(node) => {
-                    self.xml.start_element(name.clone());
-                    match tree.collection(*node) {
-                        None => self.node(tree, *node)?,
-                        Some(Ok(members)) => self.collection(tree, &members)?,
+                Value::Node(nested) => {
+                    self.xml.start_element(name);
+                    match tree.collection(*nested) {
+                        None => open.push(Task::Node(*nested)),
+                        Some(Ok(members)) => {
+                            let rdf = self.rdf.clone();
+                            self.xml
+                                .attribute(&[&rdf, ":parseType"], None, "Collection")?;
+                            open.extend(members.into_iter().map(Task::Member));
+                        }
                         Some(Err(loss)) => {
                             return Err(DocumentError::Collection {
-                                subject: Self::named(subject),
+                                subject: subject(),
                                 property: predicate.to_owned(),
                                 loss,
                             });
                         }
                     }
-                    self.xml.end_element();
+                    let next = at + 1;
+                    open.extend([
+                        Task::End,
+                        Task::Property {
+                            node,
+                            property,
+                            hidden,
+                            next,
+                        },
+                    ]);
+                    return Ok(());
                 }
             }
         }
         Ok(())
     }
 
-    fn collection(&mut self, tree: &SubjectTree, members: &[&Value]) -> Result<(), DocumentError> {
-        let rdf = self.rdf.clone();
-        self.xml
-            .attribute(&[&rdf, ":parseType"], None, "Collection")?;
-        for member in members {
-            match member {
-                Value::Node(node) => self.node(tree, *node)?,
-                Value::Iri(iri) => {
-                    self.xml.start_element(self.description());
-                    let name = self.table.names().attribute(iri.as_str());
-                    self.reference("about", iri, NameRole::Object, name)?;
-                    self.xml.end_element();
-                }
-                Value::Literal(_) | Value::Label(_) | Value::Triple(_) => {
-                    return Err(DocumentError::NotInLayout {
-                        subject: Self::named(tree.subject(tree.top())),
-                        property: format!("{}first", DocumentPrefixes::RDF),
-                    });
-                }
+    fn member<'t>(
+        &mut self,
+        tree: &SubjectTree,
+        member: &'t Value,
+        open: &mut Vec<Task<'t>>,
+    ) -> Result<(), DocumentError> {
+        match member {
+            Value::Node(node) => open.push(Task::Node(*node)),
+            Value::Iri(iri) => {
+                self.xml.start_element(self.description());
+                let name = self.table.names().attribute(iri.as_str());
+                self.reference("about", iri, NameRole::Object, name)?;
+                self.xml.end_element();
             }
-        }
-        Ok(())
-    }
-
-    fn literal(&mut self, literal: &Literal<String>) -> Result<(), DocumentError> {
-        let datatype = literal.metadata().datatype();
-        match literal.metadata().facets() {
-            LiteralFacets::Language(language) => {
-                self.xml.attribute(&["xml:lang"], None, language.as_str())?;
-            }
-            LiteralFacets::None if datatype.as_str() == XSD_STRING => {}
-            LiteralFacets::None => {
-                let name = self.table.names().attribute(datatype.as_str());
-                self.reference("datatype", datatype, NameRole::Datatype, name)?;
-            }
-            LiteralFacets::Directional { .. } => {
+            Value::Literal(_) | Value::Label(_) | Value::Triple(_) => {
                 return Err(DocumentError::NotInLayout {
-                    subject: format!("{:?}", literal.lexical()),
-                    property: datatype.as_str().to_owned(),
+                    subject: Self::named(tree.subject(tree.top())),
+                    property: format!("{}first", DocumentPrefixes::RDF),
                 });
             }
         }
-        self.xml.characters(literal.lexical())
-    }
-
-    /// Write an attribute of the RDF namespace with an IRI as value.
-    fn reference(
-        &mut self,
-        attribute: &str,
-        iri: &Iri<String>,
-        role: NameRole,
-        name: Result<Option<RdfToolkitName<'_>>, RdfToolkitNameError>,
-    ) -> Result<(), DocumentError> {
-        let name = name.map_err(|reason| Self::name_error(role, iri.as_str(), reason))?;
-        let (entity, text) = match name {
-            Some(name) => (Some(name.prefix()), name.local()),
-            None => (None, iri.as_str()),
-        };
-        let attribute = [self.rdf.as_str(), ":", attribute];
-        self.xml.attribute(&attribute, entity, text)
-    }
-
-    fn element_name<'n>(
-        &'n self,
-        iri: &'n str,
-        role: NameRole,
-    ) -> Result<RdfToolkitName<'n>, DocumentError> {
-        self.table
-            .names()
-            .element(iri)
-            .map_err(|reason| Self::name_error(role, iri, reason))
-    }
-
-    fn description(&self) -> Cow<'static, str> {
-        Cow::Owned(format!("{}:Description", self.rdf))
-    }
-
-    fn qualified(name: RdfToolkitName<'_>) -> Cow<'static, str> {
-        Cow::Owned(format!("{}:{}", name.prefix(), name.local()))
-    }
-
-    fn name_error(role: NameRole, iri: &str, reason: RdfToolkitNameError) -> DocumentError {
-        DocumentError::Name {
-            role,
-            iri: iri.to_owned(),
-            reason,
-        }
-    }
-
-    fn named(subject: &Subject) -> String {
-        match subject {
-            Subject::Iri(iri) => format!("<{iri}>"),
-            Subject::BlankNode(node) => format!("_:{}", node.label()),
-            Subject::Extension(never) => match *never {},
-        }
+        Ok(())
     }
 }

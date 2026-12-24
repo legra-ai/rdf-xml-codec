@@ -46,14 +46,17 @@ impl Document {
         })
     }
 
-    /// The document in form 1.
-    pub async fn form_1(&self) -> Result<String, Form1Error> {
-        let sorter = SorterHandle::spawn(
+    pub fn sorter() -> SorterHandle {
+        SorterHandle::spawn(
             SorterConfig::default(),
             32,
             Arc::new(StaticPressure::new(64 * 1024 * 1024, 0)),
             std::env::temp_dir(),
-        );
+        )
+    }
+
+    /// The document in form 1.
+    pub async fn form_1(&self) -> Result<String, Form1Error> {
         let mut resolver = PrefixResolver::new();
         resolver.declare_all(PrefixSource::Document, self.prefixes.clone());
         resolver.declare_all(PrefixSource::BuiltIn, BuiltInPrefixes::bindings());
@@ -62,7 +65,7 @@ impl Document {
         };
         require(Form1Writer::RDF_NAMESPACE);
         let limits = OrderingLimits::default();
-        let mut stage = OrderingStage::open(sorter, DocumentOrder::Form1, limits)
+        let mut stage = OrderingStage::open(Self::sorter(), DocumentOrder::Form1, limits)
             .await
             .unwrap();
         for triple in &self.triples {
