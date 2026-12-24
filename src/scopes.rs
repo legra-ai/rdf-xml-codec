@@ -7,7 +7,6 @@ mod name_cache;
 mod scoped;
 
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use iri_namespace::{ExpansionError, NameSyntax, PrefixLabel};
 use iri_rfc3987::{Iri, IriRef};
@@ -19,8 +18,8 @@ use self::declarations::Declarations;
 use self::declared::DeclaredPrefixes;
 use self::name_cache::NameCache;
 pub(crate) use self::scoped::Scoped;
+use crate::base::Base;
 use crate::local_entities::LocalEntities;
-use crate::terms::fragment_free;
 use crate::xml_name::{ExpandedName, QualifiedName, XmlName};
 use crate::{Error, XML};
 
@@ -43,9 +42,9 @@ pub(crate) enum AttributeName<'a> {
 pub(crate) struct NamespaceScopes {
     declarations: Declarations,
     depth: usize,
-    /// The document base without its fragment, for relative namespaces and
-    /// shared by the document context.
-    base: Arc<Iri<String>>,
+    /// The document base, for relative namespaces and shared by the document
+    /// context.
+    base: Base,
     names: NameCache,
     /// The document's prefixes, when the caller asked for them.
     declared: Option<DeclaredPrefixes>,
@@ -84,7 +83,7 @@ impl NamespaceScopes {
     /// name cache holds at most `name_cache` bytes, and the document's
     /// prefixes are kept in at most `declared` bytes, if at all.
     pub(crate) fn new(
-        base: &Iri<String>,
+        base: Base,
         name_cache: usize,
         declared: Option<usize>,
         buffers: ScopeBuffers,
@@ -92,7 +91,7 @@ impl NamespaceScopes {
         Self {
             declarations: Declarations::new(buffers.declarations),
             depth: 0,
-            base: Arc::new(fragment_free(base).expect("an IRI without its fragment is an IRI")),
+            base,
             names: buffers.names.limited(name_cache),
             declared: declared.map(DeclaredPrefixes::new),
             names_unverified: true,
@@ -109,9 +108,9 @@ impl NamespaceScopes {
         }
     }
 
-    /// The document base without its fragment.
-    pub(crate) fn base(&self) -> Arc<Iri<String>> {
-        Arc::clone(&self.base)
+    /// The document base.
+    pub(crate) fn base(&self) -> Base {
+        self.base.clone()
     }
 
     /// Enter an element, applying its namespace declarations.
@@ -325,10 +324,10 @@ impl NamespaceScopes {
     }
 
     /// Resolve a namespace-relative name against the document base.
-    fn resolve(&self, text: String) -> Result<Iri<String>, ExpansionError> {
-        IriRef::parse(text.as_str())
-            .ok()
-            .and_then(|reference| reference.resolve_against(&self.base).ok())
-            .ok_or(ExpansionError::InvalidIri { text })
+    fn resolve(&self, text: String) -> Result<Iri<String>, Error> {
+        self.base.resolve(&text).map_err(|error| match error {
+            Error::RelativeIri { .. } => error,
+            _ => ExpansionError::InvalidIri { text }.into(),
+        })
     }
 }

@@ -118,7 +118,6 @@ use rdf_xml_codec::{Config, Error, RdfXmlReader};
 use tokio::io::AsyncRead;
 
 async fn print_triples(source: impl AsyncRead + Unpin) -> Result<(), Error> {
-
     let config = Config::new(
         Iri::parse_owned("urn:scope".to_owned()).unwrap(),
         Iri::parse_owned("https://example.org/".to_owned()).unwrap(),
@@ -131,6 +130,10 @@ async fn print_triples(source: impl AsyncRead + Unpin) -> Result<(), Error> {
     Ok(())
 }
 ```
+
+When the base IRI is not known, use `Config::without_base`. A relative
+reference is then refused with `Error::RelativeIri`, which has the reference,
+unless the document sets `xml:base` around it.
 
 ## Beside the triples
 

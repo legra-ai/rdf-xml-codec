@@ -1,11 +1,9 @@
 //! Reuse of the most recently resolved `rdf:datatype` IRI.
 
-use std::sync::Arc;
-
 use iri_rfc3987::Iri;
 
 use crate::Error;
-use crate::terms::resolve;
+use crate::base::Base;
 
 /// Documents usually repeat a handful of datatypes; remembering the last
 /// one resolves each repetition without parsing the reference again.
@@ -16,28 +14,24 @@ pub(crate) struct LastDatatype {
 
 struct Entry {
     reference: Box<str>,
-    base: Arc<Iri<String>>,
+    base: Base,
     resolved: Iri<String>,
 }
 
 impl LastDatatype {
     /// Resolve `reference` against `base`, reusing the previous result when
     /// both are unchanged.
-    pub(crate) fn resolve(
-        &mut self,
-        reference: &str,
-        base: &Arc<Iri<String>>,
-    ) -> Result<Iri<String>, Error> {
+    pub(crate) fn resolve(&mut self, reference: &str, base: &Base) -> Result<Iri<String>, Error> {
         if let Some(entry) = &self.entry
             && entry.reference.as_ref() == reference
-            && (Arc::ptr_eq(&entry.base, base) || entry.base == *base)
+            && entry.base.is_same(base)
         {
             return Ok(entry.resolved.clone());
         }
-        let resolved = resolve(reference, base)?;
+        let resolved = base.resolve(reference)?;
         self.entry = Some(Entry {
             reference: reference.into(),
-            base: Arc::clone(base),
+            base: base.clone(),
             resolved: resolved.clone(),
         });
         Ok(resolved)

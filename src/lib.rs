@@ -12,6 +12,7 @@ const ITS: &str = "http://www.w3.org/2005/11/its";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
 mod attributes;
+mod base;
 mod budget;
 mod buffers;
 mod config;

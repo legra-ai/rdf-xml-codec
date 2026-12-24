@@ -10,6 +10,7 @@ use iri_rfc3987::IriRef;
 use quick_xml::events::Event;
 use rdf_structural_model::{Literal, Subject, Term, Triple};
 
+use crate::base::Base;
 use crate::datatype::LastDatatype;
 use crate::emission::Output;
 use crate::frame::{Frame, Node};
@@ -73,10 +74,10 @@ impl Default for DocumentBuffers {
 }
 
 impl Document {
-    pub(crate) fn new(config: Config, buffers: DocumentBuffers) -> Self {
+    pub(crate) fn new(mut config: Config, buffers: DocumentBuffers) -> Self {
         let ids = IdRegistry::new(config.max_id_bytes.unwrap_or(config.max_bytes).get());
         let scopes = NamespaceScopes::new(
-            &config.base,
+            Base::of_document(config.base.take()),
             config.memory_plan().name_cache,
             config.max_prefix_bytes.map(NonZeroUsize::get),
             buffers.scopes,

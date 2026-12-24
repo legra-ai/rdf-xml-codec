@@ -31,6 +31,14 @@ pub enum Error {
     EntityExpansionLimit { limit: usize },
     #[error("unsupported RDF/XML construct: {0}")]
     Unsupported(&'static str),
+    /// A valid relative IRI reference where no base is in force. Give one to
+    /// [`Config::new`](crate::Config::new) or set `xml:base` in the document.
+    #[error("relative IRI <{reference}> without a base")]
+    RelativeIri {
+        /// The reference, with its entities expanded: `#x` for `rdf:ID="x"`,
+        /// and the expanded name for a name in a relative namespace.
+        reference: Box<str>,
+    },
     #[error("invalid RDF/XML qualified name: {0}")]
     Name(#[from] iri_namespace::ExpansionError),
     #[error("invalid RDF/XML: {0}")]
