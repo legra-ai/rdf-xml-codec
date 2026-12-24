@@ -102,7 +102,8 @@ impl Config {
         self
     }
 
-    /// Set the maximum number of open XML elements in the parser.
+    /// Set the maximum number of open XML elements in the parser. Triple
+    /// terms nest 128 deep at most, however many elements may be open.
     pub const fn with_max_depth(mut self, max_depth: NonZeroUsize) -> Self {
         self.max_depth = max_depth.get();
         self

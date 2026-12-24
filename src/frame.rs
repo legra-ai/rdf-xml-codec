@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BlankNodeId, Literal, LiteralFacets, LiteralMetadata, RDF_DIR_LANG_STRING, RDF_LANG_STRING,
-    Subject, Term, Triple,
+    BlankNodeId, DatatypeOrigin, Literal, LiteralFacets, LiteralMetadata, RDF_DIR_LANG_STRING,
+    RDF_LANG_STRING, Subject, Term, Triple,
 };
 
 use crate::Error;
@@ -201,6 +201,17 @@ impl Property {
                         .expect("a datatype checked at the end of the element"),
                 )
             }
+        }
+    }
+
+    /// How the object of an entry that was not taken from gets its datatype,
+    /// if it is a literal.
+    #[inline]
+    pub(crate) const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        match &self.value {
+            PropertyValue::Text => Some(DatatypeOrigin::Implied),
+            PropertyValue::Typed(_) => Some(DatatypeOrigin::Written),
+            PropertyValue::Object(_) => None,
         }
     }
 

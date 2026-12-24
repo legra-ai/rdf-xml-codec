@@ -9,7 +9,7 @@ use std::num::NonZeroUsize;
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
 use quick_xml::events::Event;
-use rdf_structural_model::{Literal, Subject, Term, Triple};
+use rdf_structural_model::{DatatypeOrigin, Literal, Subject, Term, Triple};
 
 use crate::base::Base;
 use crate::datatype::LastDatatype;
@@ -19,6 +19,7 @@ use crate::language_contexts::LanguageContexts;
 use crate::local_entities::LocalEntities;
 use crate::property_stack::PropertyStack;
 use crate::scopes::{NamespaceScopes, ScopeBuffers};
+use crate::statement::Statement;
 use crate::terms::{IdRegistry, check_text, checked_content, xml_whitespace};
 use crate::vocabulary::Vocabulary;
 use crate::{Config, Error};
@@ -50,6 +51,8 @@ pub(crate) struct Document {
     languages: LanguageContexts,
     /// Whether the ready triple was lent, so that the next pull drops it.
     lent: bool,
+    /// How the literal of the triple taken or lent last got its datatype.
+    datatype: Option<DatatypeOrigin>,
 }
 
 /// The allocations that one document leaves for the next: empty but for the
@@ -103,6 +106,7 @@ impl Document {
             properties: buffers.properties,
             languages: LanguageContexts::default(),
             lent: false,
+            datatype: None,
         }
     }
 
@@ -242,7 +246,11 @@ impl Document {
         let object = Literal::typed(lexical, self.rdf.xml_literal())
             .map_err(|_| Error::Syntax("invalid XML literal datatype"))?;
         self.output.statement(
-            Triple::new(literal.subject, literal.predicate, Term::Literal(object)),
+            Statement::implied(Triple::new(
+                literal.subject,
+                literal.predicate,
+                Term::Literal(object),
+            )),
             literal.identity,
         );
         Ok(())

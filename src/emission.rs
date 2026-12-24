@@ -12,6 +12,7 @@ use crate::context::Context;
 use crate::frame::StatementIdentity;
 use iri_rfc3987::Iri;
 
+use crate::statement::Statement;
 use crate::terms::subject_term;
 use crate::vocabulary::Vocabulary;
 use crate::{Error, RDF_TYPE};
@@ -20,6 +21,11 @@ use crate::{Error, RDF_TYPE};
 /// attributes, the list link statement, and the `rdf:first` triple.
 const MAX_EMISSIONS_PER_EVENT: usize = 4;
 
+/// The most triple terms inside one another. They own their parts, so copying,
+/// comparing and dropping them takes stack for every level; unoptimized code
+/// has room for over a thousand on a thread with a 2 MiB stack.
+const MAX_TRIPLE_TERMS: usize = 128;
+
 /// One scheduled source of triples. A plain triple is held inline, so the
 /// common case allocates nothing beyond the triple itself.
 #[expect(
@@ -27,7 +33,7 @@ const MAX_EMISSIONS_PER_EVENT: usize = 4;
     reason = "at most four emissions are pending; boxing the common plain triple costs an allocation each"
 )]
 enum Emission {
-    Triple(Triple),
+    Triple(Statement),
     Attributes(Box<AttributeEmission>),
     Statement(Box<StatementEmission>),
 }
@@ -41,7 +47,7 @@ struct AttributeEmission {
 }
 
 impl AttributeEmission {
-    fn next(&mut self, rdf: &Vocabulary) -> Option<Result<Triple, Error>> {
+    fn next(&mut self, rdf: &Vocabulary) -> Option<Result<Statement, Error>> {
         let (predicate, value) = self.entries.next()?;
         Some(self.triple(predicate, value, rdf))
     }
@@ -51,18 +57,21 @@ impl AttributeEmission {
         predicate: Iri<String>,
         value: String,
         rdf: &Vocabulary,
-    ) -> Result<Triple, Error> {
-        let object = if predicate.as_str() == RDF_TYPE {
-            Term::Iri(self.context.base().resolve(&value)?)
+    ) -> Result<Statement, Error> {
+        let is_type = predicate.as_str() == RDF_TYPE;
+        let triple = |object| Triple::new(self.subject.clone(), predicate, object);
+        if is_type {
+            let class = self.context.base().resolve(&value)?;
+            Ok(Statement::resource(triple(Term::Iri(class))))
         } else {
             if value.len() > self.max_literal_bytes {
                 return Err(Error::LiteralLimit {
                     limit: self.max_literal_bytes,
                 });
             }
-            Term::Literal(self.context.string(value, rdf)?)
-        };
-        Ok(Triple::new(self.subject.clone(), predicate, object))
+            let literal = self.context.string(value, rdf)?;
+            Ok(Statement::implied(triple(Term::Literal(literal))))
+        }
     }
 }
 
@@ -77,14 +86,14 @@ enum ReificationPart {
 
 /// An asserted triple preceded by its reification and annotation triples.
 struct StatementEmission {
-    triple: Option<Triple>,
+    statement: Option<Statement>,
     reification: Option<(Subject, ReificationPart)>,
     annotation: Option<Subject>,
 }
 
 impl StatementEmission {
-    fn next(&mut self, rdf: &Vocabulary) -> Option<Triple> {
-        let triple = self.triple.as_ref()?;
+    fn next(&mut self, rdf: &Vocabulary) -> Option<Statement> {
+        let Statement { triple, datatype } = self.statement.as_ref()?;
         if let Some((identity, part)) = self.reification.take() {
             let (predicate, object, following) = match part {
                 ReificationPart::Subject => (
@@ -107,13 +116,19 @@ impl StatementEmission {
             if let Some(following) = following {
                 self.reification = Some((identity.clone(), following));
             }
-            return Some(Triple::new(identity, predicate, object));
+            return Some(Statement {
+                triple: Triple::new(identity, predicate, object),
+                datatype: datatype.filter(|_| matches!(part, ReificationPart::Object)),
+            });
         }
         if let Some(annotation) = self.annotation.take() {
             let reified = Term::Triple(Box::new(triple.clone()));
-            return Some(Triple::new(annotation, rdf.reifies(), reified));
+            return Some(Statement {
+                triple: Triple::new(annotation, rdf.reifies(), reified),
+                datatype: *datatype,
+            });
         }
-        self.triple.take()
+        self.statement.take()
     }
 }
 
@@ -129,7 +144,7 @@ pub(crate) enum Ready {
     #[default]
     Empty,
     /// A triple with its own parts.
-    Triple(Triple),
+    Triple(Statement),
     /// The property element that just ended, about the node around it.
     Property,
     /// The type, by this name, of the node element that just started.
@@ -145,7 +160,7 @@ pub(crate) struct Output {
     // bounded: at most MAX_EMISSIONS_PER_EVENT; drained before the next event.
     pending: VecDeque<Emission>,
     // bounded: one slot per open triple-term property, at most the element depth limit.
-    captures: Vec<Option<Triple>>,
+    captures: Vec<Option<Statement>>,
 }
 
 impl Output {
@@ -157,7 +172,7 @@ impl Output {
         self.pending.push_back(emission);
     }
 
-    pub(crate) fn triple(&mut self, triple: Triple) {
+    pub(crate) fn triple(&mut self, triple: Statement) {
         if self.is_empty() {
             self.ready = Ready::Triple(triple);
         } else {
@@ -178,13 +193,13 @@ impl Output {
         (self.is_empty() && self.captures.is_empty()).then_some(&mut self.ready)
     }
 
-    pub(crate) fn statement(&mut self, triple: Triple, identity: StatementIdentity) {
+    pub(crate) fn statement(&mut self, statement: Statement, identity: StatementIdentity) {
         if !identity.is_some() {
-            return self.triple(triple);
+            return self.triple(statement);
         }
         let (reification, annotation) = identity.into_parts();
         self.schedule(Emission::Statement(Box::new(StatementEmission {
-            triple: Some(triple),
+            statement: Some(statement),
             reification: reification
                 .map(|identity| (Subject::Iri(identity), ReificationPart::Subject)),
             annotation,
@@ -210,12 +225,18 @@ impl Output {
     }
 
     /// Route the following triples into a new triple-term capture slot.
-    pub(crate) fn begin_capture(&mut self) {
+    pub(crate) fn begin_capture(&mut self) -> Result<(), Error> {
+        if self.captures.len() == MAX_TRIPLE_TERMS {
+            return Err(Error::TripleTermLimit {
+                limit: MAX_TRIPLE_TERMS,
+            });
+        }
         self.captures.push(None);
+        Ok(())
     }
 
     /// Close the innermost capture and return its one distinct triple.
-    pub(crate) fn end_capture(&mut self) -> Result<Triple, Error> {
+    pub(crate) fn end_capture(&mut self) -> Result<Statement, Error> {
         self.captures
             .pop()
             .expect("active triple-term capture")
@@ -233,7 +254,7 @@ impl Output {
     }
 
     /// Hold `triple`, the next one, until it is lent.
-    pub(crate) fn hold(&mut self, triple: Triple) {
+    pub(crate) fn hold(&mut self, triple: Statement) {
         self.ready = Ready::Triple(triple);
     }
 
@@ -245,7 +266,7 @@ impl Output {
 
     /// Move out the triple in the ready slot, if there is one of its own.
     #[inline]
-    pub(crate) fn take_triple(&mut self) -> Option<Triple> {
+    pub(crate) fn take_triple(&mut self) -> Option<Statement> {
         if !matches!(self.ready, Ready::Triple(_)) {
             return None;
         }
@@ -266,7 +287,7 @@ impl Output {
 
     /// Yield the next scheduled triple that is not captured by a triple term.
     /// The caller has taken what [`Self::ready`] gave.
-    pub(crate) fn next(&mut self, rdf: &Vocabulary) -> Result<Option<Triple>, Error> {
+    pub(crate) fn next(&mut self, rdf: &Vocabulary) -> Result<Option<Statement>, Error> {
         loop {
             let triple = if let Some(triple) = self.take_triple() {
                 triple
@@ -297,7 +318,8 @@ impl Output {
             };
             match self.captures.last_mut() {
                 Some(slot @ None) => *slot = Some(triple),
-                Some(Some(previous)) if *previous == triple => {}
+                // Of equal triples the first one answers for the datatype.
+                Some(Some(previous)) if previous.triple == triple.triple => {}
                 Some(Some(_)) => {
                     return Err(Error::Syntax(
                         "triple term content emits more than one distinct triple",

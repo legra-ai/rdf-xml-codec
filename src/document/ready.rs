@@ -1,6 +1,6 @@
 //! The triple that waits to be taken or lent.
 
-use rdf_structural_model::{Subject, Term, Triple};
+use rdf_structural_model::{DatatypeOrigin, Subject, Term, Triple};
 
 use super::Document;
 use crate::Error;
@@ -22,12 +22,19 @@ impl Pulled for Triple {
             return Ok(None);
         }
         match document.output.ready() {
-            Ready::Empty => document.output.next(&document.rdf),
-            Ready::Triple(_) => Ok(document.output.take_triple()),
+            Ready::Empty => Ok(document.output.next(&document.rdf)?.map(|next| {
+                document.datatype = next.datatype;
+                next.triple
+            })),
+            Ready::Triple(_) => Ok(document.output.take_triple().map(|next| {
+                document.datatype = next.datatype;
+                next.triple
+            })),
             Ready::Property => {
                 document.output.clear_ready();
                 let node = Document::described(&document.frames);
                 let property = document.properties.closed_mut();
+                document.datatype = property.datatype_origin();
                 Ok(Some(Self::new(
                     node.subject.clone(),
                     property.take_predicate(),
@@ -59,15 +66,26 @@ impl Pulled for Held {
             };
             document.output.hold(triple);
         }
+        document.datatype = match document.output.ready() {
+            Ready::Triple(statement) => statement.datatype,
+            Ready::Property => document.properties.closed().datatype_origin(),
+            Ready::Type(_) | Ready::Empty => None,
+        };
         document.lent = true;
         Ok(Some(Self))
     }
 }
 
 impl Document {
-    /// Drop the triple that was lent, if any.
+    /// How the literal of the last triple got its datatype.
+    pub(crate) const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.datatype
+    }
+
+    /// Forget the last triple, and drop it if it was lent.
     #[inline]
     pub(crate) fn release(&mut self) {
+        self.datatype = None;
         if std::mem::take(&mut self.lent) {
             if matches!(self.output.ready(), Ready::Property) {
                 self.properties.closed_mut().forget();
@@ -81,7 +99,7 @@ impl Document {
         let subject = || -> Subject<&str> { lent_subject(&Self::described(&self.frames).subject) };
         match self.output.ready() {
             Ready::Empty => unreachable!("a triple was lent"),
-            Ready::Triple(triple) => lent_triple(triple),
+            Ready::Triple(statement) => lent_triple(&statement.triple),
             Ready::Property => {
                 let property = self.properties.closed();
                 let context = &Self::described(&self.frames).context;

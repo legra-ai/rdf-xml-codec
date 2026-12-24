@@ -9,6 +9,7 @@ use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
 use crate::emission::Ready;
 use crate::frame::{Frame, Node, PropertyValue};
+use crate::statement::Statement;
 use crate::terms::{blank, fresh_blank, subject_term, xml_whitespace};
 use crate::xml_name::ExpandedName;
 
@@ -147,11 +148,11 @@ impl Document {
             let name = element.name.into_iri();
             match self.output.vacant_ready() {
                 Some(slot) => *slot = Ready::Type(name),
-                None => self.output.triple(Triple::new(
+                None => self.output.triple(Statement::resource(Triple::new(
                     subject.clone(),
                     self.rdf.type_().clone(),
                     Term::Iri(name),
-                )),
+                ))),
             }
         }
         if !element.attributes.properties.is_empty() {
@@ -172,13 +173,15 @@ impl Document {
                 // Only the latest cell survives between items.
                 let cell = fresh_blank(&self.config, &mut self.anonymous_nodes)?;
                 let link = collection.link(Term::BlankNode(cell.clone()), &self.rdf.rest());
-                self.output
-                    .statement(link, std::mem::take(&mut collection.identity));
-                self.output.triple(Triple::new(
+                self.output.statement(
+                    Statement::resource(link),
+                    std::mem::take(&mut collection.identity),
+                );
+                self.output.triple(Statement::resource(Triple::new(
                     Subject::BlankNode(cell.clone()),
                     self.rdf.first(),
                     subject_term(&subject),
-                ));
+                )));
                 collection.tail = Some(cell);
             }
             _ => {}

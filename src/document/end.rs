@@ -6,21 +6,26 @@ use super::Document;
 use crate::Error;
 use crate::emission::Ready;
 use crate::frame::Frame;
+use crate::statement::Statement;
 
 impl Document {
     pub(super) fn end(&mut self) -> Result<(), Error> {
         match self.frames.pop() {
             Some(Frame::TripleTerm(term)) => {
                 let captured = self.output.end_capture()?;
-                self.output.triple(Triple::new(
-                    term.subject,
-                    term.predicate,
-                    Term::Triple(Box::new(captured)),
-                ));
+                self.output.triple(Statement {
+                    triple: Triple::new(
+                        term.subject,
+                        term.predicate,
+                        Term::Triple(Box::new(captured.triple)),
+                    ),
+                    datatype: captured.datatype,
+                });
             }
             Some(Frame::Collection(collection)) => {
                 let link = collection.link(Term::Iri(self.rdf.nil()), &self.rdf.rest());
-                self.output.statement(link, collection.identity);
+                self.output
+                    .statement(Statement::resource(link), collection.identity);
             }
             Some(Frame::Property) => {
                 let entry = self.properties.close();
@@ -37,6 +42,7 @@ impl Document {
                 let Some(Frame::Node(node)) = self.frames.last() else {
                     unreachable!("a property element is enclosed by a node element");
                 };
+                let datatype = entry.datatype_origin();
                 let object = entry.take_object(&self.rdf, &node.context)?;
                 let attributes = std::mem::take(&mut entry.attributes);
                 if !attributes.is_empty() {
@@ -59,7 +65,10 @@ impl Document {
                     );
                 }
                 self.output.statement(
-                    Triple::new(self.enclosing_subject(), predicate, object),
+                    Statement {
+                        triple: Triple::new(self.enclosing_subject(), predicate, object),
+                        datatype,
+                    },
                     identity,
                 );
             }
