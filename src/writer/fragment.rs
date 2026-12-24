@@ -132,13 +132,23 @@ impl Fragment {
         Ok(())
     }
 
-    /// Writes `parts` one after another, with one check for all of them.
+    /// The start of an attribute, up to its value.
     #[inline]
-    pub(super) fn put_all<const N: usize>(&mut self, parts: [&str; N]) -> Result<(), WriteError> {
-        self.make_room(parts.iter().map(|part| part.len()).sum())?;
-        for part in parts {
-            self.bytes.extend_from_slice(part.as_bytes());
-        }
+    fn begin_attribute(&mut self, name: &str) -> Result<(), WriteError> {
+        self.make_room(name.len() + 3)?;
+        self.bytes.push(b' ');
+        self.bytes.extend_from_slice(name.as_bytes());
+        self.bytes.extend_from_slice(b"=\"");
+        Ok(())
+    }
+
+    /// The name `prefix:local`.
+    #[inline]
+    pub(super) fn qualified(&mut self, prefix: &str, local: &str) -> Result<(), WriteError> {
+        self.make_room(prefix.len() + 1 + local.len())?;
+        self.bytes.extend_from_slice(prefix.as_bytes());
+        self.bytes.push(b':');
+        self.bytes.extend_from_slice(local.as_bytes());
         Ok(())
     }
 
@@ -163,7 +173,7 @@ impl Fragment {
 
     /// ` name="value"` with the value escaped.
     pub(super) fn attribute(&mut self, name: &str, value: &str) -> Result<(), WriteError> {
-        self.put_all([" ", name, "=\""])?;
+        self.begin_attribute(name)?;
         self.escape(value, Escape::Attribute)?;
         self.put("\"")
     }
@@ -175,7 +185,9 @@ impl Fragment {
         local: &str,
         value: &str,
     ) -> Result<(), WriteError> {
-        self.put_all([" ", prefix, ":", local, "=\""])?;
+        self.put(" ")?;
+        self.qualified(prefix, local)?;
+        self.put("=\"")?;
         self.escape(value, Escape::Attribute)?;
         self.put("\"")
     }
@@ -191,9 +203,12 @@ impl Fragment {
                 return Err(WriteError::BlankNodeLabel);
             }
             // An `NCName` holds nothing to escape.
-            return self.put_all([" ", name, "=\"", blank.label(), "\""]);
+            self.begin_attribute(name)?;
+            self.put(blank.label())?;
+            return self.put("\"");
         }
-        self.put_all([" ", name, "=\"b"])?;
+        self.begin_attribute(name)?;
+        self.put("b")?;
         self.hex(blank.scope().as_str())?;
         self.put("_")?;
         self.hex(blank.label())?;

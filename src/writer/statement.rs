@@ -55,11 +55,10 @@ impl<'a> ElementName<'a> {
         }
     }
 
-    /// The name between the `open` and `close` of a tag.
-    fn put(self, fragment: &mut Fragment, open: &str, close: &str) -> Result<(), WriteError> {
+    fn put(self, fragment: &mut Fragment) -> Result<(), WriteError> {
         match self.prefix {
-            Some(prefix) => fragment.put_all([open, prefix, ":", self.local, close]),
-            None => fragment.put_all([open, self.local, close]),
+            Some(prefix) => fragment.qualified(prefix, self.local),
+            None => fragment.put(self.local),
         }
     }
 }
@@ -127,7 +126,7 @@ impl<'w> Renderer<'w> {
                     XmlQName::Declared { prefix, local } => (prefix, local),
                     XmlQName::Split(split) => (self.names.node_prefix.as_str(), split.local()),
                 };
-                self.fragment.put_all([prefix, ":", local])?;
+                self.fragment.qualified(prefix, local)?;
                 if let Some(split) = typed.split() {
                     self.namespace_declaration(split.namespace())?;
                 }
@@ -194,7 +193,8 @@ impl<'w> Renderer<'w> {
         self.fragment.ensure(predicate.as_str().len())?;
         let property = self.names.property(predicate.as_str())?;
         let name = ElementName::of(property, &self.names.node_prefix, node_namespace);
-        name.put(self.fragment, "<", "")?;
+        self.fragment.put("<")?;
+        name.put(self.fragment)?;
         if let Some(namespace) = name.default_namespace {
             self.fragment.attribute("xmlns", namespace)?;
         }
@@ -290,7 +290,8 @@ impl<'w> Renderer<'w> {
         depth: usize,
     ) -> Result<(), WriteError> {
         let name = ElementName::of(property, &self.names.node_prefix, node_namespace);
-        name.put(self.fragment, "<", "")?;
+        self.fragment.put("<")?;
+        name.put(self.fragment)?;
         if let Some(namespace) = name.default_namespace {
             self.fragment.attribute("xmlns", namespace)?;
         }
@@ -337,7 +338,9 @@ impl<'w> Renderer<'w> {
             }
             ObjectView::Triple(_) => return Err(WriteError::Unsupported("triple term")),
         }
-        name.put(self.fragment, "</", ">")
+        self.fragment.put("</")?;
+        name.put(self.fragment)?;
+        self.fragment.put(">")
     }
 
     /// The one-statement description inside a `rdf:parseType="Triple"`
