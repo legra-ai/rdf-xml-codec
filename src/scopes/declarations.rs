@@ -79,6 +79,18 @@ impl Index {
             }
         }
     }
+
+    /// The bindings in scope, in first-declaration order.
+    fn bindings<'a>(&self, stack: &'a [Scoped]) -> Vec<&'a Scoped> {
+        // bounded: one entry per distinct label of the stack.
+        let mut entries: Vec<Entry> = self.innermost.values().copied().collect();
+        entries.sort_unstable_by_key(|entry| entry.since);
+        entries
+            .into_iter()
+            .map(|entry| &stack[entry.at])
+            .filter(|scoped| scoped.namespace().is_some())
+            .collect()
+    }
 }
 
 impl Declarations {
@@ -104,12 +116,20 @@ impl Declarations {
         &self.stack[index]
     }
 
+    #[inline]
     pub(super) fn push(&mut self, scoped: Scoped) {
         self.stack.push(scoped);
-        if let Some(index) = &mut self.index {
-            index.push(&self.stack, self.stack.len() - 1);
-        } else if self.stack.len() > Self::MAX_SCANNED {
-            self.index = Some(Box::new(Index::of(&self.stack)));
+        if self.index.is_some() || self.stack.len() > Self::MAX_SCANNED {
+            self.index_last();
+        }
+    }
+
+    /// Add the last declaration to the index, which this builds if needed.
+    #[cold]
+    fn index_last(&mut self) {
+        match &mut self.index {
+            Some(index) => index.push(&self.stack, self.stack.len() - 1),
+            None => self.index = Some(Box::new(Index::of(&self.stack))),
         }
     }
 
@@ -117,13 +137,17 @@ impl Declarations {
     /// Whether it had any.
     #[inline]
     pub(super) fn leave(&mut self, depth: usize) -> bool {
-        let before = self.stack.len();
-        while let Some(scoped) = self.stack.pop_if(|scoped| scoped.depth == depth) {
+        let mut any = false;
+        while let Some(last) = self.stack.last()
+            && last.depth == depth
+        {
             if let Some(index) = &mut self.index {
-                index.pop(scoped.label().as_str());
+                index.pop(last.label().as_str());
             }
+            self.stack.pop();
+            any = true;
         }
-        self.stack.len() < before
+        any
     }
 
     /// The index of the innermost declaration of `prefix`.
@@ -140,32 +164,30 @@ impl Declarations {
     /// The bindings in scope that the element at `depth`, the innermost,
     /// inherits, in first-declaration order.
     pub(super) fn inherited(&self, depth: usize) -> impl Iterator<Item = &Scoped> {
-        // bounded: one entry per in-scope label.
-        let mut entries: Vec<Entry> = match &self.index {
-            None => Self::scan(&self.stack),
-            Some(index) => index.innermost.values().copied().collect(),
+        let bindings = match &self.index {
+            None => self.scan(),
+            Some(index) => index.bindings(&self.stack),
         };
-        entries.sort_unstable_by_key(|entry| entry.since);
-        entries
+        bindings
             .into_iter()
-            .map(|entry| &self.stack[entry.at])
-            .filter(move |scoped| scoped.namespace().is_some() && scoped.depth != depth)
+            .filter(move |scoped| scoped.depth != depth)
     }
 
-    /// The current entry of each label of a `stack` of a few declarations.
-    fn scan(stack: &[Scoped]) -> Vec<Entry> {
-        let mut entries: Vec<Entry> = Vec::with_capacity(stack.len());
-        for (at, scoped) in stack.iter().enumerate() {
-            let known = entries
-                .iter_mut()
-                .find(|entry| stack[entry.at].label() == scoped.label());
-            match known {
-                Some(entry) if stack[entry.at].namespace().is_some() => entry.at = at,
-                Some(entry) => *entry = Entry { at, since: at },
-                None => entries.push(Entry { at, since: at }),
+    /// The bindings in scope of a few declarations, in first-declaration
+    /// order.
+    fn scan(&self) -> Vec<&Scoped> {
+        // bounded: at most MAX_SCANNED entries.
+        let mut bindings: Vec<&Scoped> = Vec::new();
+        for scoped in &self.stack {
+            let position = bindings.iter().position(|b| b.label() == scoped.label());
+            match (scoped.namespace(), position) {
+                (Some(_), Some(position)) => bindings[position] = scoped,
+                (Some(_), None) => bindings.push(scoped),
+                (None, Some(position)) => drop(bindings.remove(position)),
+                (None, None) => {}
             }
         }
-        entries
+        bindings
     }
 }
 
