@@ -89,7 +89,10 @@ each node's namespace declared on its element. `Writer::with_prefixes`
 declares the caller's prefixes on the document element instead and names
 types and properties under them (`<owl:Class>` rather than
 `<n:Class xmlns:n="…">`). A predicate without an XML
-element name is a typed `WriteError::UnwritablePredicate`. Cancellation or
+element name is a typed `WriteError::UnwritablePredicate`. Every write method
+takes a reference to a structural triple or term, or a `TripleView`,
+`SubjectView`, `ObjectView` or `IriView` of text that the caller holds, such
+as the terms of a store, without an owned copy. Cancellation or
 an I/O error stops the writer because the sink may already contain partial
 XML.
 

@@ -2,15 +2,16 @@
 
 use iri_namespace::LocalGrammar;
 use iri_rfc3987::Iri;
-use rdf_structural_model::BlankNodeId;
 
 use super::WriteError;
+use crate::view::BlankNodeView;
 
 /// How a byte is treated when escaping XML character data.
 #[derive(Clone, Copy, Eq, PartialEq)]
+#[repr(u8)]
 enum ByteClass {
     /// Copied as is.
-    Plain,
+    Plain = 0,
     /// Escaped in text and attribute values.
     Markup,
     /// Escaped only in attribute values, where XML would normalize it.
@@ -21,8 +22,8 @@ enum ByteClass {
     NonCharacterLead,
 }
 
-/// The class of every byte, so an unescaped run is found with one lookup
-/// per byte and copied in one step.
+/// The class of every byte, so an unescaped run is found by lookup and
+/// copied in one step.
 const BYTE_CLASSES: [ByteClass; 256] = {
     let mut classes = [ByteClass::Plain; 256];
     let mut byte = 0;
@@ -40,6 +41,26 @@ const BYTE_CLASSES: [ByteClass; 256] = {
     classes[0xEF] = ByteClass::NonCharacterLead;
     classes
 };
+
+impl ByteClass {
+    /// How many bytes at the start of `bytes` are plain. Most text has no
+    /// other bytes, so it is looked at in groups first.
+    #[inline]
+    fn plain_run(bytes: &[u8]) -> usize {
+        let class = |byte: &u8| BYTE_CLASSES[usize::from(*byte)];
+        let (groups, _) = bytes.as_chunks::<8>();
+        let plain = groups
+            .iter()
+            .take_while(|group| {
+                let seen = group.iter().fold(0, |seen, byte| seen | class(byte) as u8);
+                seen == Self::Plain as u8
+            })
+            .count();
+        let run = plain * 8;
+        let rest = bytes[run..].iter();
+        run + rest.take_while(|byte| class(byte) == Self::Plain).count()
+    }
+}
 
 /// Where escaped text goes: element content or a quoted attribute value.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -112,6 +133,7 @@ impl Fragment {
     }
 
     /// Refuses `additional` bytes that would exceed the limit.
+    #[inline]
     pub(super) fn ensure(&self, additional: usize) -> Result<(), WriteError> {
         if additional > self.limit - (self.bytes.len() - self.exempt) {
             return Err(WriteError::FragmentLimit { limit: self.limit });
@@ -126,12 +148,39 @@ impl Fragment {
 
     #[inline]
     fn put_bytes(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        self.ensure(bytes.len())?;
-        let required = self.bytes.len() + bytes.len();
+        self.make_room(bytes.len())?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    /// The start of an attribute, up to its value.
+    #[inline]
+    fn begin_attribute(&mut self, name: &str) -> Result<(), WriteError> {
+        self.make_room(name.len() + 3)?;
+        self.bytes.push(b' ');
+        self.bytes.extend_from_slice(name.as_bytes());
+        self.bytes.extend_from_slice(b"=\"");
+        Ok(())
+    }
+
+    /// The name `prefix:local`.
+    #[inline]
+    pub(super) fn qualified(&mut self, prefix: &str, local: &str) -> Result<(), WriteError> {
+        self.make_room(prefix.len() + 1 + local.len())?;
+        self.bytes.extend_from_slice(prefix.as_bytes());
+        self.bytes.push(b':');
+        self.bytes.extend_from_slice(local.as_bytes());
+        Ok(())
+    }
+
+    /// Room for `additional` bytes, if the limit allows them.
+    #[inline]
+    fn make_room(&mut self, additional: usize) -> Result<(), WriteError> {
+        self.ensure(additional)?;
+        let required = self.bytes.len() + additional;
         if required > self.bytes.capacity() {
             self.grow(required);
         }
-        self.bytes.extend_from_slice(bytes);
         Ok(())
     }
 
@@ -145,9 +194,7 @@ impl Fragment {
 
     /// ` name="value"` with the value escaped.
     pub(super) fn attribute(&mut self, name: &str, value: &str) -> Result<(), WriteError> {
-        self.put(" ")?;
-        self.put(name)?;
-        self.put("=\"")?;
+        self.begin_attribute(name)?;
         self.escape(value, Escape::Attribute)?;
         self.put("\"")
     }
@@ -160,9 +207,7 @@ impl Fragment {
         value: &str,
     ) -> Result<(), WriteError> {
         self.put(" ")?;
-        self.put(prefix)?;
-        self.put(":")?;
-        self.put(local)?;
+        self.qualified(prefix, local)?;
         self.put("=\"")?;
         self.escape(value, Escape::Attribute)?;
         self.put("\"")
@@ -170,24 +215,21 @@ impl Fragment {
 
     /// ` name="b<scope>_<label>"`, a document-wide blank identifier, or
     /// ` name="<label>"` for a preserved label.
-    pub(super) fn blank(&mut self, name: &str, blank: &BlankNodeId) -> Result<(), WriteError> {
+    pub(super) fn blank(&mut self, name: &str, blank: BlankNodeView<'_>) -> Result<(), WriteError> {
         if let Some(scope) = &self.preserved {
-            if blank.scope() != scope {
+            if blank.scope().as_str() != scope.as_str() {
                 return Err(WriteError::BlankNodeScope);
             }
             if LocalGrammar::NcName.validate(blank.label()).is_err() {
                 return Err(WriteError::BlankNodeLabel);
             }
             // An `NCName` holds nothing to escape.
-            self.put(" ")?;
-            self.put(name)?;
-            self.put("=\"")?;
+            self.begin_attribute(name)?;
             self.put(blank.label())?;
             return self.put("\"");
         }
-        self.put(" ")?;
-        self.put(name)?;
-        self.put("=\"b")?;
+        self.begin_attribute(name)?;
+        self.put("b")?;
         self.hex(blank.scope().as_str())?;
         self.put("_")?;
         self.hex(blank.label())?;
@@ -211,13 +253,12 @@ impl Fragment {
         let bytes = text.as_bytes();
         let mut run = 0;
         let mut index = 0;
-        while index < bytes.len() {
-            let byte = bytes[index];
+        loop {
+            index += ByteClass::plain_run(&bytes[index..]);
+            let Some(&byte) = bytes.get(index) else {
+                break;
+            };
             let class = BYTE_CLASSES[usize::from(byte)];
-            if class == ByteClass::Plain {
-                index += 1;
-                continue;
-            }
             let replacement = match class {
                 ByteClass::Forbidden => {
                     return Err(WriteError::Unsupported("invalid XML 1.0 character"));

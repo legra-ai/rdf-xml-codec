@@ -29,6 +29,7 @@ mod reader;
 mod scopes;
 mod terms;
 mod tokenizer;
+mod view;
 mod vocabulary;
 mod writer;
 mod xml_literal;
@@ -40,4 +41,8 @@ pub use error::Error;
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
 pub use reader::{LentTriple, RdfXmlReader};
+pub use view::{
+    BlankNodeView, IriView, LanguageView, LiteralView, NestedView, ObjectView, SubjectView,
+    TripleView,
+};
 pub use writer::{WriteError, Writer};

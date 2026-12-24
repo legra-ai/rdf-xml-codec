@@ -1,13 +1,11 @@
 //! Rendering one statement into the fragment, against the open node.
 
-use iri_rfc3987::Iri;
-use rdf_structural_model::{LiteralFacets, Subject, Term, Triple, XSD_STRING};
-
 use super::WriteError;
 use super::fragment::{Escape, Fragment};
 use super::names::{Names, XmlQName};
 use super::node::{FirstStatement, NodeUpdate, OpenNode};
 use crate::RDF_TYPE;
+use crate::view::{IriView, LiteralAnnotation, ObjectView, SubjectView, TripleView};
 
 /// The `xml` prefix is predeclared by XML and never bound in the writer's
 /// prefix map, whose RDF/XML syntax refuses reserved `xml` labels.
@@ -58,11 +56,10 @@ impl<'a> ElementName<'a> {
     }
 
     fn put(self, fragment: &mut Fragment) -> Result<(), WriteError> {
-        if let Some(prefix) = self.prefix {
-            fragment.put(prefix)?;
-            fragment.put(":")?;
+        match self.prefix {
+            Some(prefix) => fragment.qualified(prefix, self.local),
+            None => fragment.put(self.local),
         }
-        fragment.put(self.local)
     }
 }
 
@@ -92,32 +89,34 @@ impl<'w> Renderer<'w> {
     /// Renders `triple` after the open `node` and reports how the node changes.
     pub(super) fn statement<'t>(
         &mut self,
-        triple: &'t Triple,
+        triple: &TripleView<'t>,
         node: &OpenNode,
     ) -> Result<NodeUpdate<'t>, WriteError>
     where
         'w: 't,
     {
-        let predicate = triple.predicate().as_str();
+        let predicate = triple.predicate.as_str();
         self.fragment.ensure(predicate.len())?;
         let property = self.names.property(predicate)?;
-        let attribute = Self::attribute_name(triple, property);
-        if node.holds(triple.subject()) {
+        let attribute = Self::attribute_name(&triple.object, property);
+        if node.holds(triple.subject) {
             if let Some(name) = attribute.filter(|name| node.accepts_attribute(*name)) {
-                self.property_attribute(name, node.namespace().is_none(), triple.object())?;
+                self.property_attribute(name, node.namespace().is_none(), &triple.object)?;
                 return Ok(NodeUpdate::Attribute(name));
             }
             if node.start_tag_open() {
                 self.fragment.put(">")?;
             }
-            self.property(property, triple.object(), node.namespace(), 0)?;
+            self.property(property, &triple.object, node.namespace(), 0)?;
             return Ok(NodeUpdate::Element);
         }
         if node.is_open() {
             self.close_node(node);
         }
-        let typed = match triple.object() {
-            Term::Iri(object) if predicate == RDF_TYPE => self.names.node_type(object.as_str()),
+        let typed = match &triple.object {
+            ObjectView::Iri(object) if predicate == RDF_TYPE => {
+                self.names.node_type(object.as_str())
+            }
             _ => None,
         };
         self.fragment.put("<")?;
@@ -127,28 +126,26 @@ impl<'w> Renderer<'w> {
                     XmlQName::Declared { prefix, local } => (prefix, local),
                     XmlQName::Split(split) => (self.names.node_prefix.as_str(), split.local()),
                 };
-                self.fragment.put(prefix)?;
-                self.fragment.put(":")?;
-                self.fragment.put(local)?;
+                self.fragment.qualified(prefix, local)?;
                 if let Some(split) = typed.split() {
                     self.namespace_declaration(split.namespace())?;
                 }
             }
             None => self.fragment.put(&self.names.description)?,
         }
-        self.subject(triple.subject())?;
+        self.subject(triple.subject)?;
         let first = if typed.is_some() {
             FirstStatement::Type
         } else if let Some(name) = attribute {
-            self.property_attribute(name, true, triple.object())?;
+            self.property_attribute(name, true, &triple.object)?;
             FirstStatement::Attribute(name)
         } else {
             self.fragment.put(">")?;
-            self.property(property, triple.object(), None, 0)?;
+            self.property(property, &triple.object, None, 0)?;
             FirstStatement::Element
         };
         Ok(NodeUpdate::Open {
-            subject: triple.subject(),
+            subject: triple.subject,
             typed,
             first,
         })
@@ -159,8 +156,8 @@ impl<'w> Renderer<'w> {
     /// that holds the anonymous node.
     pub(super) fn begin_anonymous<'t>(
         &mut self,
-        subject: &'t Subject,
-        predicate: &Iri<String>,
+        subject: SubjectView<'t>,
+        predicate: IriView<'_>,
         node: &OpenNode,
     ) -> Result<(NodeUpdate<'t>, String), WriteError> {
         if node.holds(subject) {
@@ -190,7 +187,7 @@ impl<'w> Renderer<'w> {
     /// Returns the element's name.
     pub(super) fn anonymous_property(
         &mut self,
-        predicate: &Iri<String>,
+        predicate: IriView<'_>,
         node_namespace: Option<&str>,
     ) -> Result<String, WriteError> {
         self.fragment.ensure(predicate.as_str().len())?;
@@ -210,8 +207,8 @@ impl<'w> Renderer<'w> {
     /// A property of an anonymous node, `depth` nodes deep.
     pub(super) fn nested_property(
         &mut self,
-        predicate: &Iri<String>,
-        object: &Term,
+        predicate: IriView<'_>,
+        object: &ObjectView<'_>,
         node_namespace: Option<&str>,
         depth: usize,
     ) -> Result<(), WriteError> {
@@ -236,17 +233,14 @@ impl<'w> Renderer<'w> {
     /// The name of a plain literal statement that may be written as a
     /// property attribute: no language, `xsd:string`, and a predicate that
     /// is no name of the RDF/XML syntax.
-    fn attribute_name<'t>(triple: &Triple, property: XmlQName<'t>) -> Option<XmlQName<'t>> {
-        let Term::Literal(literal) = triple.object() else {
+    fn attribute_name<'t>(object: &ObjectView<'_>, property: XmlQName<'t>) -> Option<XmlQName<'t>> {
+        let ObjectView::Literal(literal) = object else {
             return None;
         };
-        let metadata = literal.metadata();
-        if !matches!(metadata.facets(), LiteralFacets::None)
-            || metadata.datatype().as_str() != XSD_STRING
-        {
-            return None;
+        match literal.annotation() {
+            LiteralAnnotation::String => property.ordinary(),
+            _ => None,
         }
-        property.ordinary()
     }
 
     /// `bind` declares the node prefix when the name needs it.
@@ -254,9 +248,9 @@ impl<'w> Renderer<'w> {
         &mut self,
         name: XmlQName<'_>,
         bind: bool,
-        object: &Term,
+        object: &ObjectView<'_>,
     ) -> Result<(), WriteError> {
-        let Term::Literal(literal) = object else {
+        let ObjectView::Literal(literal) = object else {
             unreachable!("only literals become property attributes");
         };
         let (prefix, local) = match name {
@@ -280,11 +274,10 @@ impl<'w> Renderer<'w> {
         self.fragment.put("\"")
     }
 
-    fn subject(&mut self, subject: &Subject) -> Result<(), WriteError> {
+    fn subject(&mut self, subject: SubjectView<'_>) -> Result<(), WriteError> {
         match subject {
-            Subject::Iri(iri) => self.fragment.attribute(&self.names.about, iri.as_str()),
-            Subject::BlankNode(blank) => self.fragment.blank(&self.names.node_id, blank),
-            Subject::Extension(never) => match *never {},
+            SubjectView::Iri(iri) => self.fragment.attribute(&self.names.about, iri.as_str()),
+            SubjectView::BlankNode(blank) => self.fragment.blank(&self.names.node_id, blank),
         }
     }
 
@@ -292,7 +285,7 @@ impl<'w> Renderer<'w> {
     fn property(
         &mut self,
         property: XmlQName<'_>,
-        object: &Term,
+        object: &ObjectView<'_>,
         node_namespace: Option<&str>,
         depth: usize,
     ) -> Result<(), WriteError> {
@@ -303,41 +296,37 @@ impl<'w> Renderer<'w> {
             self.fragment.attribute("xmlns", namespace)?;
         }
         match object {
-            Term::Iri(iri) => {
+            ObjectView::Iri(iri) => {
                 self.fragment
                     .attribute(&self.names.resource, iri.as_str())?;
                 return self.fragment.put("/>");
             }
-            Term::BlankNode(blank) => {
-                self.fragment.blank(&self.names.node_id, blank)?;
+            ObjectView::BlankNode(blank) => {
+                self.fragment.blank(&self.names.node_id, *blank)?;
                 return self.fragment.put("/>");
             }
-            Term::Literal(literal) => {
-                match literal.metadata().facets() {
-                    LiteralFacets::None if literal.metadata().datatype().as_str() == XSD_STRING => {
-                    }
-                    LiteralFacets::None => self
+            ObjectView::Literal(literal) => {
+                match literal.annotation() {
+                    LiteralAnnotation::String => {}
+                    LiteralAnnotation::Datatype(datatype) => self
                         .fragment
-                        .attribute(&self.names.datatype, literal.metadata().datatype().as_str())?,
-                    LiteralFacets::Language(language) => {
+                        .attribute(&self.names.datatype, datatype.as_str())?,
+                    LiteralAnnotation::Language(language) => {
                         self.fragment.attribute(XML_LANG, language.as_str())?;
                     }
-                    LiteralFacets::Directional {
-                        language,
-                        direction,
-                    } if self.rdf12 => {
+                    LiteralAnnotation::Directional(language, direction) if self.rdf12 => {
                         self.fragment.attribute(XML_LANG, language.as_str())?;
                         self.fragment
                             .attribute(&self.names.its_dir, direction.as_str())?;
                     }
-                    LiteralFacets::Directional { .. } => {
+                    LiteralAnnotation::Directional(..) => {
                         return Err(WriteError::Unsupported("directional literal"));
                     }
                 }
                 self.fragment.put(">")?;
                 self.fragment.escape(literal.lexical(), Escape::Text)?;
             }
-            Term::Triple(inner) if self.rdf12 => {
+            ObjectView::Triple(inner) if self.rdf12 => {
                 if depth >= self.nesting {
                     return Err(WriteError::NestingLimit {
                         limit: self.nesting,
@@ -345,10 +334,9 @@ impl<'w> Renderer<'w> {
                 }
                 self.fragment.attribute(&self.names.parse_type, "Triple")?;
                 self.fragment.put(">")?;
-                self.triple_term(inner, depth + 1)?;
+                self.triple_term(&inner.triple(), depth + 1)?;
             }
-            Term::Triple(_) => return Err(WriteError::Unsupported("triple term")),
-            Term::Extension(never) => match *never {},
+            ObjectView::Triple(_) => return Err(WriteError::Unsupported("triple term")),
         }
         self.fragment.put("</")?;
         name.put(self.fragment)?;
@@ -357,15 +345,15 @@ impl<'w> Renderer<'w> {
 
     /// The one-statement description inside a `rdf:parseType="Triple"`
     /// property.
-    fn triple_term(&mut self, triple: &Triple, depth: usize) -> Result<(), WriteError> {
-        let predicate = triple.predicate().as_str();
+    fn triple_term(&mut self, triple: &TripleView<'_>, depth: usize) -> Result<(), WriteError> {
+        let predicate = triple.predicate.as_str();
         self.fragment.ensure(predicate.len())?;
         let property = self.names.property(predicate)?;
         self.fragment.put("<")?;
         self.fragment.put(&self.names.description)?;
-        self.subject(triple.subject())?;
+        self.subject(triple.subject)?;
         self.fragment.put(">")?;
-        self.property(property, triple.object(), None, depth)?;
+        self.property(property, &triple.object, None, depth)?;
         self.fragment.put("</")?;
         self.fragment.put(&self.names.description)?;
         self.fragment.put(">")
