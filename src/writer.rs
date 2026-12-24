@@ -7,11 +7,13 @@ use iri_rfc3987::Iri;
 use rdf_structural_model::Triple;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
+use self::anonymous::AnonymousNodes;
 use self::fragment::Fragment;
 use self::names::Names;
 use self::node::OpenNode;
-use self::statement::Renderer;
+use self::statement::{DEFAULT_NESTING, Renderer};
 
+mod anonymous;
 mod fragment;
 mod names;
 mod node;
@@ -34,6 +36,15 @@ pub enum WriteError {
     /// The writer preserves labels, and this one is not an XML `NCName`.
     #[error("blank node label is not an XML NCName")]
     BlankNodeLabel,
+    /// The statement cannot be written while an anonymous node is open.
+    #[error("an anonymous node is still open")]
+    OpenAnonymousNode,
+    /// Triple terms and anonymous nodes nest deeper than the writer allows.
+    #[error("triple terms and anonymous nodes nest deeper than {limit} levels")]
+    NestingLimit { limit: usize },
+    /// No anonymous node is open.
+    #[error("no anonymous node is open")]
+    NoAnonymousNode,
     #[error("the writer stopped during an earlier output operation")]
     Stopped,
 }
@@ -54,7 +65,9 @@ pub struct Writer<W> {
     fragment: Fragment,
     names: Names,
     node: OpenNode,
+    anonymous: AnonymousNodes,
     rdf12: bool,
+    nesting: usize,
     started: bool,
     stopped: bool,
 }
@@ -77,7 +90,9 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
             fragment: Fragment::new(max_fragment_bytes.get()),
             names: Names::new(rdf12, &PrefixMap::default()),
             node: OpenNode::default(),
+            anonymous: AnonymousNodes::default(),
             rdf12,
+            nesting: DEFAULT_NESTING,
             started: false,
             stopped: false,
         }
@@ -106,6 +121,18 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         Ok(self)
     }
 
+    /// Allow `levels` triple terms and anonymous nodes inside one another.
+    ///
+    /// The default is 30. A triple term adds two element levels, so with it
+    /// the output fits the default depth budget of
+    /// [`RdfXmlReader`](crate::RdfXmlReader); deeper documents need a reader
+    /// with a larger one.
+    #[must_use]
+    pub fn with_nesting_limit(mut self, levels: usize) -> Self {
+        self.nesting = levels;
+        self
+    }
+
     /// Write blank node labels as they are: the node `x` of `scope` becomes
     /// `rdf:nodeID="x"`.
     ///
@@ -126,13 +153,34 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
 
     /// Render one triple and await its complete delivery to the sink.
     pub async fn write(&mut self, triple: &Triple) -> Result<(), WriteError> {
+        self.require_idle()?;
+        self.fragment.clear();
+        let update = Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting)
+            .statement(triple, &self.node)?;
+        self.node.apply(update, &self.names.node_prefix);
+        self.deliver().await
+    }
+
+    /// Refuses to go on after an interrupted output operation.
+    fn require_running(&self) -> Result<(), WriteError> {
         if self.stopped {
             return Err(WriteError::Stopped);
         }
-        self.fragment.clear();
-        let update = Renderer::new(&mut self.fragment, &self.names, self.rdf12)
-            .statement(triple, &self.node)?;
-        self.node.apply(update, &self.names.node_prefix);
+        Ok(())
+    }
+
+    /// Refuses a statement or the end of the document while an anonymous node
+    /// is open.
+    fn require_idle(&self) -> Result<(), WriteError> {
+        self.require_running()?;
+        if self.anonymous.is_open() {
+            return Err(WriteError::OpenAnonymousNode);
+        }
+        Ok(())
+    }
+
+    /// Hand the fragment to the sink, after the document start tag.
+    async fn deliver(&mut self) -> Result<(), WriteError> {
         self.stopped = true;
         if !self.started {
             self.sink.write_all(self.names.start.as_bytes()).await?;
@@ -143,17 +191,38 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         Ok(())
     }
 
+    /// Flush the sink, so that every written statement leaves its buffers.
+    ///
+    /// The newest node element stays open: its end tag is written with the
+    /// next subject or by [`Self::finish`]. A cancelled flush loses nothing
+    /// and can be repeated; a failed one stops the writer.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::Io`] when the sink fails.
+    pub async fn flush(&mut self) -> Result<(), WriteError> {
+        self.require_running()?;
+        self.sink.flush().await.map_err(|error| {
+            self.stopped = true;
+            WriteError::Io(error)
+        })
+    }
+
     /// Write the closing tag and flush the sink, including for an empty graph.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::OpenAnonymousNode`] while an anonymous node is open: the
+    /// document is incomplete.
     pub async fn finish(mut self) -> Result<W, WriteError> {
-        if self.stopped {
-            return Err(WriteError::Stopped);
-        }
+        self.require_idle()?;
         if !self.started {
             self.sink.write_all(self.names.start.as_bytes()).await?;
         }
         self.fragment.clear();
         if self.node.is_open() {
-            Renderer::new(&mut self.fragment, &self.names, self.rdf12).close_node(&self.node);
+            Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting)
+                .close_node(&self.node);
             self.node.close();
         }
         self.stopped = true;

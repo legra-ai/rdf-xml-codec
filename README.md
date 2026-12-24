@@ -146,6 +146,15 @@ async fn print_triples(source: impl AsyncRead + Unpin) -> Result<(), Error> {
   are, instead of encoding scope and label. The caller vouches that each names
   one node, and the writer refuses a node of another scope and a label that is
   not an XML `NCName`.
+- `Writer::begin_anonymous` writes a statement whose object is an anonymous node,
+  nested in its property as `rdf:parseType="Resource"`. `write_property` and
+  `begin_nested_anonymous` add its properties one at a time and `end_anonymous`
+  ends it. The writer holds one element name for each open node, however many
+  properties the node has.
+- `Writer::with_nesting_limit` sets how deep triple terms and anonymous nodes may
+  nest. The default is 30.
+- `Writer::flush` flushes the sink between statements. The newest node element
+  stays open.
 
 ## Memory
 

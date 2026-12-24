@@ -138,7 +138,7 @@ impl Fragment {
     /// Grows to at least `required`, doubling but never beyond the limit.
     #[cold]
     fn grow(&mut self, required: usize) {
-        let ceiling = self.limit + self.exempt;
+        let ceiling = self.limit.saturating_add(self.exempt);
         let target = required.max(self.bytes.capacity().saturating_mul(2).min(ceiling));
         self.bytes.reserve_exact(target - self.bytes.len());
     }
