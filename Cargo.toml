@@ -9,21 +9,31 @@ license = "Apache-2.0"
 readme = "README.md"
 keywords = ["rdf", "rdf-xml", "xml", "semantic-web", "linked-data"]
 categories = ["parser-implementations", "encoding"]
-include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
+include = ["/src", "/tests", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE", "/NOTICE.md"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# `DocumentWriter`: whole graphs in one canonical layout. It takes the ordered
+# subjects of `rdf-canonical-form`, which brings an external sorter.
+document-writer = ["dep:rdf-canonical-form"]
 
 [dependencies]
 borrow-or-share = "0.2"
 thiserror = "2"
 iri-rfc3987 = "0.3.22"
-iri-namespace = "0.2.39"
+iri-namespace = "0.2.40"
 memory-budget = { version = "0.1.35", default-features = false }
 rdf-structural-model = "0.7.37"
+rdf-canonical-form = { version = "0.0.1", optional = true }
 rdf-reasoning = "2.23.11"
 quick-xml = "0.42.0"
 memchr = "2.8.0"
 tokio = { version = "1", features = ["io-util"] }
 
 [dev-dependencies]
+sort-governor = "0.4.23"
 # Competitors, benchmarked in benches/comparison only.
 futures = "0.3.34"
 oxiri = "0.2.11"
@@ -39,6 +49,10 @@ sophia_api = "0.10.0"
 sophia_iri = "0.10.0"
 sophia_xml = "0.10.0"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "rt"] }
+
+[[test]]
+name = "document_writer"
+required-features = ["document-writer"]
 
 [[bench]]
 name = "comparison"

@@ -1,0 +1,4 @@
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:owl="http://www.w3.org/2002/07/owl#" xmlns:xsd="http://www.w3.org/2001/XMLSchema#" xmlns:x="http://e.x/o#">
+<rdf:Description rdf:about="http://e.x/o#a"><x:v>b</x:v><x:v>a</x:v><x:v xml:lang="en">a</x:v><x:v xml:lang="en-GB">a</x:v><x:v xml:lang="de">a</x:v><x:v rdf:datatype="http://www.w3.org/2001/XMLSchema#integer">10</x:v><x:v rdf:datatype="http://www.w3.org/2001/XMLSchema#integer">9</x:v><x:v>�</x:v><x:v>𐀀</x:v><x:v rdf:resource="http://e.x/o#z"/><x:v rdf:parseType="Resource"><x:w>2</x:w></x:v><x:v rdf:parseType="Resource"><x:w>1</x:w></x:v>
+<owl:sameAs rdf:resource="http://e.x/o#b"/><rdfs:comment>c</rdfs:comment><rdfs:label>l</rdfs:label><rdfs:subPropertyOf rdf:resource="http://e.x/o#b"/><owl:onProperty rdf:resource="http://e.x/o#b"/><owl:onClass rdf:resource="http://e.x/o#b"/><x:Z>z</x:Z><x:a>a</x:a></rdf:Description>
+</rdf:RDF>

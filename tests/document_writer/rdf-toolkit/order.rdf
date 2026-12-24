@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE rdf:RDF [
+	<!ENTITY owl "http://www.w3.org/2002/07/owl#">
+	<!ENTITY rdf "http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+	<!ENTITY rdfs "http://www.w3.org/2000/01/rdf-schema#">
+	<!ENTITY x "http://e.x/o#">
+	<!ENTITY xsd "http://www.w3.org/2001/XMLSchema#">
+]>
+<rdf:RDF
+	xmlns:owl="http://www.w3.org/2002/07/owl#"
+	xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+	xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+	xmlns:x="http://e.x/o#"
+	xmlns:xsd="http://www.w3.org/2001/XMLSchema#">
+	
+	<rdf:Description rdf:about="&x;a">
+		<rdfs:subPropertyOf rdf:resource="&x;b"/>
+		<owl:sameAs rdf:resource="&x;b"/>
+		<rdfs:label>l</rdfs:label>
+		<rdfs:comment>c</rdfs:comment>
+		<owl:onProperty rdf:resource="&x;b"/>
+		<owl:onClass rdf:resource="&x;b"/>
+		<x:Z>z</x:Z>
+		<x:a>a</x:a>
+		<x:v rdf:datatype="&xsd;integer">10</x:v>
+		<x:v rdf:datatype="&xsd;integer">9</x:v>
+		<x:v xml:lang="de">a</x:v>
+		<x:v xml:lang="en-GB">a</x:v>
+		<x:v xml:lang="en">a</x:v>
+		<x:v>a</x:v>
+		<x:v>b</x:v>
+		<x:v rdf:resource="&x;z"/>
+		<x:v>𐀀</x:v>
+		<x:v>�</x:v>
+		<x:v>
+			<rdf:Description>
+				<x:w>1</x:w>
+			</rdf:Description>
+		</x:v>
+		<x:v>
+			<rdf:Description>
+				<x:w>2</x:w>
+			</rdf:Description>
+		</x:v>
+	</rdf:Description>
+
+</rdf:RDF>

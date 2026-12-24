@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE rdf:RDF [
+	<!ENTITY owl "http://www.w3.org/2002/07/owl#">
+	<!ENTITY rdf "http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+	<!ENTITY rdfs "http://www.w3.org/2000/01/rdf-schema#">
+	<!ENTITY x "http://e.x/o#">
+	<!ENTITY xsd "http://www.w3.org/2001/XMLSchema#">
+]>
+<rdf:RDF
+	xmlns:owl="http://www.w3.org/2002/07/owl#"
+	xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+	xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+	xmlns:x="http://e.x/o#"
+	xmlns:xsd="http://www.w3.org/2001/XMLSchema#">
+	
+	<owl:NamedIndividual rdf:about="&x;i">
+		<rdf:type rdf:resource="&x;S"/>
+		<rdf:type rdf:resource="&x;T"/>
+	</owl:NamedIndividual>
+	
+	<rdf:Description rdf:about="&x;none">
+		<rdfs:label>none</rdfs:label>
+	</rdf:Description>
+	
+	<x:T rdf:about="&x;one">
+	</x:T>
+	
+	<owl:ObjectProperty rdf:about="&x;p">
+		<rdf:type rdf:resource="&owl;FunctionalProperty"/>
+	</owl:ObjectProperty>
+	
+	<owl:DatatypeProperty rdf:about="&x;q">
+		<rdf:type rdf:resource="&owl;FunctionalProperty"/>
+	</owl:DatatypeProperty>
+	
+	<x:T rdf:about="&x;thing">
+		<rdf:type rdf:resource="&owl;Thing"/>
+	</x:T>
+	
+	<rdf:Description rdf:about="&x;two">
+		<rdf:type rdf:resource="&x;S"/>
+		<rdf:type rdf:resource="&x;T"/>
+	</rdf:Description>
+
+</rdf:RDF>
