@@ -161,7 +161,14 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         let update = Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting)
             .statement(&triple.into(), &self.node)?;
         self.node.apply(update, &self.names.node_prefix);
-        self.deliver().await
+        // As `deliver`, whose own future costs more than it does.
+        self.stopped = true;
+        if !self.started {
+            self.start().await?;
+        }
+        self.sink.write_all(self.fragment.as_bytes()).await?;
+        self.stopped = false;
+        Ok(())
     }
 
     /// Refuses to go on after an interrupted output operation.
@@ -186,11 +193,17 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     async fn deliver(&mut self) -> Result<(), WriteError> {
         self.stopped = true;
         if !self.started {
-            self.sink.write_all(self.names.start.as_bytes()).await?;
-            self.started = true;
+            self.start().await?;
         }
         self.sink.write_all(self.fragment.as_bytes()).await?;
         self.stopped = false;
+        Ok(())
+    }
+
+    /// Write the document start tag.
+    async fn start(&mut self) -> Result<(), WriteError> {
+        self.sink.write_all(self.names.start.as_bytes()).await?;
+        self.started = true;
         Ok(())
     }
 
