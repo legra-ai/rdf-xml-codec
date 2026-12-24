@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use rdf_structural_model::{BaseDirection, LanguageTag, Literal, LiteralFacets, LiteralMetadata};
+use iri_rfc3987::Iri;
+use rdf_structural_model::{
+    BaseDirection, LanguageTag, Literal, LiteralFacets, LiteralMetadata, RDF_DIR_LANG_STRING,
+};
 
 use crate::Error;
 use crate::attributes::Attributes;
@@ -62,6 +65,30 @@ impl Context {
             (None, _) => LiteralMetadata::new(rdf.string.clone(), LiteralFacets::None),
         };
         Literal::try_new(value, metadata).map_err(|_| Error::Syntax("invalid literal facets"))
+    }
+
+    /// As [`Self::string`], in the text of the caller and this context.
+    pub(crate) fn lent_string<'a>(
+        &'a self,
+        value: &'a str,
+        rdf: &'a Vocabulary,
+    ) -> Literal<&'a str> {
+        let state = &*self.0;
+        let metadata = match (&state.language, state.direction.filter(|_| state.rdf12)) {
+            (Some(language), Some(direction)) => LiteralMetadata::new(
+                Iri::parse(RDF_DIR_LANG_STRING).expect("a vocabulary IRI"),
+                LiteralFacets::Directional {
+                    language: language.as_ref(),
+                    direction,
+                },
+            ),
+            (Some(language), None) => LiteralMetadata::new(
+                rdf.lang_string.borrow(),
+                LiteralFacets::Language(language.as_ref()),
+            ),
+            (None, _) => LiteralMetadata::new(rdf.string.borrow(), LiteralFacets::None),
+        };
+        Literal::try_new(value, metadata).expect("facets that match their datatype")
     }
 
     /// Whether both contexts are the same shared state.

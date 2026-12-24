@@ -4,6 +4,7 @@ use rdf_structural_model::{Subject, Term, Triple};
 
 use super::Document;
 use crate::Error;
+use crate::emission::Ready;
 use crate::frame::Frame;
 
 impl Document {
@@ -23,25 +24,19 @@ impl Document {
             }
             Some(Frame::Property) => {
                 let entry = self.properties.close();
-                let predicate = entry
-                    .predicate
-                    .take()
-                    .expect("an open property's predicate");
+                if entry.attributes.is_empty()
+                    && !entry.identity.is_some()
+                    && let Some(slot) = self.output.vacant_ready()
+                {
+                    entry.check_object()?;
+                    *slot = Ready::Property;
+                    return Ok(());
+                }
+                let predicate = entry.take_predicate();
                 let identity = std::mem::take(&mut entry.identity);
                 let Some(Frame::Node(node)) = self.frames.last() else {
                     unreachable!("a property element is enclosed by a node element");
                 };
-                if entry.attributes.is_empty()
-                    && !identity.is_some()
-                    && let Some(slot) = self.output.vacant_ready()
-                {
-                    *slot = Some(Triple::new(
-                        node.subject.clone(),
-                        predicate,
-                        entry.take_object(&self.rdf, &node.context)?,
-                    ));
-                    return Ok(());
-                }
                 let object = entry.take_object(&self.rdf, &node.context)?;
                 let attributes = std::mem::take(&mut entry.attributes);
                 if !attributes.is_empty() {

@@ -3,10 +3,14 @@
 use std::collections::BTreeMap;
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BlankNodeId, Literal, Subject, Term, Triple};
+use rdf_structural_model::{
+    BlankNodeId, Literal, LiteralFacets, LiteralMetadata, RDF_DIR_LANG_STRING, RDF_LANG_STRING,
+    Subject, Term, Triple,
+};
 
 use crate::Error;
 use crate::context::Context;
+use crate::terms::lent_term;
 use crate::vocabulary::Vocabulary;
 use crate::xml_literal;
 
@@ -148,6 +152,67 @@ impl Property {
 }
 
 impl Property {
+    /// The most text room that a lent property keeps for the next one.
+    const KEPT_TEXT: usize = 1024;
+
+    /// The predicate of an entry that was not taken from.
+    pub(crate) fn predicate(&self) -> &Iri<String> {
+        self.predicate.as_ref().expect("a property's predicate")
+    }
+
+    pub(crate) fn take_predicate(&mut self) -> Iri<String> {
+        self.predicate.take().expect("a property's predicate")
+    }
+
+    /// Whether [`Self::take_object`] and [`Self::lent_object`] have an object
+    /// to give.
+    #[inline]
+    pub(crate) fn check_object(&self) -> Result<(), Error> {
+        match &self.value {
+            PropertyValue::Text => Ok(()),
+            PropertyValue::Object(_) if self.text.is_empty() => Ok(()),
+            PropertyValue::Object(_) => Err(Error::Syntax("text in resource property")),
+            PropertyValue::Typed(datatype)
+                if matches!(datatype.as_str(), RDF_LANG_STRING | RDF_DIR_LANG_STRING) =>
+            {
+                Err(Error::Syntax("invalid typed literal"))
+            }
+            PropertyValue::Typed(_) => Ok(()),
+        }
+    }
+
+    /// The object of this closed property, which [`Self::check_object`]
+    /// accepted, in its own text.
+    pub(crate) fn lent_object<'a>(
+        &'a self,
+        rdf: &'a Vocabulary,
+        node: &'a Context,
+    ) -> Term<&'a str> {
+        match &self.value {
+            PropertyValue::Text => {
+                let context = self.context.as_ref().unwrap_or(node);
+                Term::Literal(context.lent_string(&self.text, rdf))
+            }
+            PropertyValue::Object(object) => lent_term(object),
+            PropertyValue::Typed(datatype) => {
+                let metadata = LiteralMetadata::new(datatype.borrow(), LiteralFacets::None);
+                Term::Literal(
+                    Literal::try_new(self.text.as_str(), metadata)
+                        .expect("a datatype checked at the end of the element"),
+                )
+            }
+        }
+    }
+
+    /// Leave this closed entry as taking its parts does, but keep the room
+    /// for its text.
+    pub(crate) fn forget(&mut self) {
+        self.predicate = None;
+        self.value = PropertyValue::Text;
+        self.text.clear();
+        self.text.shrink_to(Self::KEPT_TEXT);
+    }
+
     /// Take the object of this closing property: its text as a literal, or
     /// the resource or typed value it holds; `node` is the enclosing node's
     /// context.

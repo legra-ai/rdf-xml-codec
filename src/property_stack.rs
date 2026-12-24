@@ -75,6 +75,15 @@ impl PropertyStack {
         &mut self.entries[self.open]
     }
 
+    /// The entry that [`Self::close`] closed last, before another opens.
+    pub(crate) fn closed(&self) -> &Property {
+        &self.entries[self.open]
+    }
+
+    pub(crate) fn closed_mut(&mut self) -> &mut Property {
+        &mut self.entries[self.open]
+    }
+
     pub(crate) fn innermost(&mut self) -> &mut Property {
         let innermost = self
             .open

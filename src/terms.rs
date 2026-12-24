@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use iri_namespace::LocalGrammar;
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, Subject, Term};
+use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, Subject, Term, Triple};
 
 use crate::base::Base;
 use crate::{Config, Error};
@@ -15,6 +15,33 @@ pub(crate) fn subject_term(subject: &Subject) -> Term {
         Subject::Iri(iri) => Term::Iri(iri.clone()),
         Subject::BlankNode(blank) => Term::BlankNode(blank.clone()),
         Subject::Extension(never) => match *never {},
+    }
+}
+
+/// `triple` in its own text. A triple term in it takes one allocation.
+pub(crate) fn lent_triple(triple: &Triple) -> Triple<&str> {
+    Triple::new(
+        lent_subject(triple.subject()),
+        triple.predicate().borrow(),
+        lent_term(triple.object()),
+    )
+}
+
+pub(crate) fn lent_subject(subject: &Subject) -> Subject<&str> {
+    match subject {
+        Subject::Iri(iri) => Subject::Iri(iri.borrow()),
+        Subject::BlankNode(blank) => Subject::BlankNode(blank.as_ref()),
+        Subject::Extension(never) => match *never {},
+    }
+}
+
+pub(crate) fn lent_term(term: &Term) -> Term<&str> {
+    match term {
+        Term::Iri(iri) => Term::Iri(iri.borrow()),
+        Term::BlankNode(blank) => Term::BlankNode(blank.as_ref()),
+        Term::Literal(literal) => Term::Literal(literal.as_ref()),
+        Term::Triple(triple) => Term::Triple(Box::new(lent_triple(triple))),
+        Term::Extension(never) => match *never {},
     }
 }
 
