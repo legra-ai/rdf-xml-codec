@@ -3,9 +3,11 @@
 use {
     iri_namespace::{BuiltInPrefixes, NameSyntax, PrefixBinding, PrefixResolver, PrefixSource},
     iri_rfc3987::Iri,
-    rdf_canonical_form::{DocumentOrder, OrderingLimits, OrderingStage},
+    rdf_canonical_form::{Comment, DocumentOrder, DocumentPlace, OrderingLimits, OrderingStage},
     rdf_structural_model::{BlankNodeId, Subject, Term, Triple},
-    rdf_xml_codec::{Config, Error, Form1Error, Form1Writer, Omissions, RdfXmlReader},
+    rdf_xml_codec::{
+        Config, Error, Form1Error, Form1StartComments, Form1Writer, Omissions, RdfXmlReader,
+    },
     sort_governor::{SorterConfig, SorterHandle, StaticPressure},
     std::{
         collections::{BTreeMap, hash_map::DefaultHasher},
@@ -13,6 +15,7 @@ use {
         num::NonZeroUsize,
         sync::Arc,
     },
+    tokio::io::AsyncRead,
 };
 
 /// The statements and prefixes of a document.
@@ -21,20 +24,27 @@ pub struct Document {
     pub triples: Vec<Triple>,
     pub prefixes: Vec<PrefixBinding>,
     pub omissions: Omissions,
+    pub notes: Vec<(DocumentPlace, Comment)>,
 }
 
 impl Document {
     pub async fn read(source: &str) -> Result<Self, Error> {
+        Self::read_from(source.as_bytes()).await
+    }
+
+    pub async fn read_from(source: impl AsyncRead + Unpin) -> Result<Self, Error> {
         let iri = |text: &str| Iri::parse_owned(text.to_owned()).unwrap();
         let limit = NonZeroUsize::new(16 * 1024 * 1024).unwrap();
         let config = Config::new(iri("urn:document"), iri("http://base.example/doc"), limit)
             .with_max_depth(NonZeroUsize::new(Form1Writer::MAX_DEPTH).unwrap())
             .with_declared_prefixes(limit);
-        let mut reader = RdfXmlReader::new(source.as_bytes(), config);
-        let mut triples = Vec::new();
+        let mut reader = RdfXmlReader::new(source, config).with_comments(limit);
+        let (mut triples, mut notes) = (Vec::new(), Vec::new());
         while let Some(triple) = reader.next_triple().await? {
             triples.push(triple);
+            notes.append(&mut reader.take_comments());
         }
+        notes.append(&mut reader.take_comments());
         let prefixes = reader.declared_prefixes();
         Ok(Self {
             prefixes: prefixes
@@ -42,6 +52,7 @@ impl Document {
                 .filter(|it| NameSyntax::RdfXml.accepts_prefix(it.label()))
                 .collect(),
             omissions: reader.omissions(),
+            notes,
             triples,
         })
     }
@@ -72,15 +83,43 @@ impl Document {
             Form1Writer::namespaces(triple, &mut require);
             stage.insert(triple.clone()).await.unwrap();
         }
+        let (mut start, mut end) = (Vec::new(), Vec::new());
+        for (place, comment) in &self.notes {
+            let comment = comment.clone();
+            match place {
+                DocumentPlace::Graph(place) => {
+                    let place = (**place).clone();
+                    stage.comment(place, comment).await.unwrap();
+                }
+                DocumentPlace::End => end.push(comment),
+                _ => start.push(comment),
+            }
+        }
         let prefixes = resolver.resolve().to_prefix_map();
         let mut writer = Form1Writer::new(&prefixes)?;
         let mut graph = stage.finish().await.unwrap();
         while let Some(tree) = graph.next_subject().await.unwrap() {
             writer.subject(&tree)?;
         }
+        let mut stray = graph.take_stray_comments();
+        stray.append(&mut end);
+        for comment in &stray {
+            writer.comment_at_end(comment)?;
+        }
         writer.end();
         let body = writer.take();
-        Ok(writer.header()? + &body)
+        if start.is_empty() {
+            assert_eq!(writer.comments(), self.notes.len() as u64);
+            return Ok(writer.header()? + &body);
+        }
+        let mut top = Form1StartComments::new();
+        let mut text = Form1Writer::DECLARATION.to_owned();
+        for comment in &start {
+            text += &top.add(comment)?;
+        }
+        text += top.end();
+        assert_eq!(writer.comments() + top.comments(), self.notes.len() as u64);
+        Ok(text + &writer.root()? + &body)
     }
 
     /// Equal for graphs that differ in blank node labels alone, and, but for

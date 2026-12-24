@@ -19,6 +19,8 @@ use crate::terms::blank_origin;
 use crate::tokenizer::Tokenizer;
 use crate::{Config, Error, ReaderBuffers};
 
+#[cfg(feature = "document-writer")]
+mod commented;
 mod lent;
 mod next_triple;
 mod omissions;
@@ -199,6 +201,10 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
                 Ok(Some(Progress::Complete)) => self.state = State::Complete,
                 Ok(Some(Progress::Reading)) => {}
                 Ok(Some(Progress::Omitted(omission))) => {
+                    #[cfg(feature = "document-writer")]
+                    if let Err(error) = self.keep(omission) {
+                        return Poll::Ready(Err(self.fail(error)));
+                    }
                     self.omissions.add(omission, self.source.position());
                 }
                 Ok(None) => return Poll::Pending,
@@ -223,8 +229,8 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
 
     /// Handles the next event if the input window holds it.
     fn handle_buffered_event(&mut self) -> Result<Option<Progress>, Error> {
-        let document = &self.document;
-        match self.source.next_event(|| document.ignores_whitespace())? {
+        let document = &mut self.document;
+        match self.source.next_event(|space| document.skips(space))? {
             Some(event) => self.document.handle(event).map(Some),
             None => Ok(None),
         }

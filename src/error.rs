@@ -13,6 +13,10 @@ pub enum Error {
     IdLimit { limit: usize },
     #[error("declared namespace prefixes exceed the {limit}-byte document state budget")]
     PrefixLimit { limit: usize },
+    /// The comments that wait for what they belong to are longer than the
+    /// limit that `RdfXmlReader::with_comments` was given.
+    #[error("comments exceed the {limit}-byte budget")]
+    CommentLimit { limit: usize },
     #[error("XML event exceeds the {limit}-byte input budget")]
     EventLimit { limit: usize },
     #[error("RDF/XML lexical literal exceeds the {limit}-byte budget")]

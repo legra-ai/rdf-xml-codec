@@ -1,7 +1,13 @@
 //! Per-document parser state driven by one XML event at a time.
 
 mod end;
+#[cfg(not(feature = "document-writer"))]
+mod no_sights;
 mod ready;
+#[cfg(feature = "document-writer")]
+mod remarks;
+#[cfg(feature = "document-writer")]
+mod sights;
 mod start;
 
 use std::num::NonZeroUsize;
@@ -53,6 +59,9 @@ pub(crate) struct Document {
     languages: LanguageContexts,
     /// Whether the ready triple was lent, so that the next pull drops it.
     lent: bool,
+    /// The comments, for a caller that wants them.
+    #[cfg(feature = "document-writer")]
+    remarks: Option<Box<remarks::Remarks>>,
 }
 
 /// The allocations that one document leaves for the next: empty but for the
@@ -106,6 +115,8 @@ impl Document {
             properties: buffers.properties,
             languages: LanguageContexts::default(),
             lent: false,
+            #[cfg(feature = "document-writer")]
+            remarks: None,
         }
     }
 
@@ -138,7 +149,9 @@ impl Document {
             self.scopes.enter(element, &self.entities)?;
         }
         let closes = matches!(event, Event::End(_));
+        let breaks = self.before(&event);
         let progress = self.dispatch(event)?;
+        self.after(breaks);
         if closes {
             self.scopes.leave();
         }
@@ -239,6 +252,7 @@ impl Document {
             unreachable!("XML literal frame is active");
         };
         if !literal.emit {
+            self.saw_property_end(None);
             return Ok(());
         }
         let lexical = literal
@@ -246,11 +260,10 @@ impl Document {
             .finish(config.xml_literals, config.max_literal_bytes)?;
         let object = Literal::typed(lexical, self.rdf.xml_literal())
             .map_err(|_| Error::Syntax("invalid XML literal datatype"))?;
-        self.output.statement(
-            Triple::new(literal.subject, literal.predicate, Term::Literal(object)),
-            Some(DatatypeOrigin::Implied),
-            literal.identity,
-        );
+        let statement = Triple::new(literal.subject, literal.predicate, Term::Literal(object));
+        self.saw_property_end(Some(&statement));
+        self.output
+            .statement(statement, Some(DatatypeOrigin::Implied), literal.identity);
         Ok(())
     }
 
@@ -279,10 +292,15 @@ impl Document {
         }
     }
 
-    /// Whether a whitespace-only text event would change nothing: no
-    /// literal collects it and no XML literal records it.
-    pub(crate) fn ignores_whitespace(&self) -> bool {
-        !self.collects_text() && !matches!(self.frames.last(), Some(Frame::XmlLiteral(_)))
+    /// Skip a whitespace-only text if it would change nothing: no literal
+    /// collects it and no XML literal records it.
+    pub(crate) fn skips(&mut self, space: &str) -> bool {
+        let is_literal = matches!(self.frames.last(), Some(Frame::XmlLiteral(_)));
+        let skips = !is_literal && !self.collects_text();
+        if skips {
+            self.passed_space(space);
+        }
+        skips
     }
 
     /// Whether character data accumulates into a property literal.

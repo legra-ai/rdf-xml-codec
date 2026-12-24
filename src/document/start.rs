@@ -83,6 +83,7 @@ impl Document {
         }
         let context = Context::document(self.scopes.base()).apply(attrs)?;
         self.push_frame(Frame::Root(context));
+        self.saw_root();
         self.root_found = true;
         Ok(())
     }
@@ -138,7 +139,9 @@ impl Document {
         }
         let subject = self.node_subject(attrs, &context)?;
         let rdf_name = element.rdf_name();
-        if rdf_name != Some("Description") {
+        let is_typed = rdf_name != Some("Description");
+        let has_statements = is_typed || !element.attributes.properties.is_empty();
+        if is_typed {
             if rdf_name
                 .is_some_and(|name| name == "li" || reserved_rdf_name(name, self.config.syntax))
             {
@@ -181,10 +184,12 @@ impl Document {
                     ),
                     None,
                 );
+                collection.head.get_or_insert_with(|| cell.clone());
                 collection.tail = Some(cell);
             }
             _ => {}
         }
+        self.saw_node(&subject, has_statements);
         self.push_frame(Node::frame(context, subject));
         self.root_found = true;
         Ok(())

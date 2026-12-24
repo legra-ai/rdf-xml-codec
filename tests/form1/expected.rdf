@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- one -->
 <rdf:RDF
     xmlns:ex="http://example.org/"
     xmlns:it="http://www.w3.org/2005/11/its"
@@ -11,6 +12,7 @@
 
     <owl:Ontology rdf:about="http://example.org/"/>
 
+    <!-- two -->
     <ex:Reviewed rdf:about="http://example.org/Account">
         <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Class"/>
         <rdfs:subClassOf rdf:resource="http://example.org/Agreement"/>

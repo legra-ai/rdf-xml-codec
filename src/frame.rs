@@ -265,6 +265,9 @@ pub(crate) struct Collection {
     pub(crate) subject: Subject,
     pub(crate) predicate: Iri<String>,
     pub(crate) context: Context,
+    /// The first cell.
+    pub(crate) head: Option<BlankNodeId>,
+    /// The last cell so far.
     pub(crate) tail: Option<BlankNodeId>,
 }
 

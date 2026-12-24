@@ -92,6 +92,12 @@ impl<R> Tokenizer<R> {
         }
     }
 
+    /// The text of the event read last.
+    #[cfg(feature = "document-writer")]
+    pub(crate) fn event_text(&self) -> &str {
+        &self.input.window()[..self.lent]
+    }
+
     /// Where the event read last starts, or the next one while it is not
     /// complete.
     pub(crate) fn position(&self) -> DocumentPosition {
@@ -114,11 +120,11 @@ impl<R> Tokenizer<R> {
     /// The next XML event, borrowed from the input window until the next
     /// call, or `None` when the window ends before it: [`Self::poll_fill`] then
     /// reads more input. Whitespace-only text is consumed instead of
-    /// reported while `ignored` says the caller would ignore it; it still
+    /// reported while `ignored` says the caller would ignore this text; it still
     /// counts as its own event against the event budget.
     pub(crate) fn next_event(
         &mut self,
-        ignored: impl Fn() -> bool,
+        mut ignored: impl FnMut(&str) -> bool,
     ) -> Result<Option<Event<'_>>, Error> {
         let lent = std::mem::take(&mut self.lent);
         self.input.consume(lent);
@@ -149,7 +155,7 @@ impl<R> Tokenizer<R> {
         }
         let (token, len) = loop {
             let skipped = self.whitespace_before_markup();
-            if skipped > 0 && ignored() {
+            if skipped > 0 && ignored(&self.input.window()[..skipped]) {
                 self.input.consume(skipped);
             }
             let (token, len) = match self.scan()? {
@@ -158,7 +164,7 @@ impl<R> Tokenizer<R> {
             };
             if matches!(token, Token::Text)
                 && xml_whitespace(&self.input.window()[..len])
-                && ignored()
+                && ignored(&self.input.window()[..len])
             {
                 self.input.consume(len);
                 continue;
