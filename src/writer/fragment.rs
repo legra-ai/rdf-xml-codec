@@ -8,9 +8,10 @@ use crate::view::BlankNodeView;
 
 /// How a byte is treated when escaping XML character data.
 #[derive(Clone, Copy, Eq, PartialEq)]
+#[repr(u8)]
 enum ByteClass {
     /// Copied as is.
-    Plain,
+    Plain = 0,
     /// Escaped in text and attribute values.
     Markup,
     /// Escaped only in attribute values, where XML would normalize it.
@@ -21,8 +22,8 @@ enum ByteClass {
     NonCharacterLead,
 }
 
-/// The class of every byte, so an unescaped run is found with one lookup
-/// per byte and copied in one step.
+/// The class of every byte, so an unescaped run is found by lookup and
+/// copied in one step.
 const BYTE_CLASSES: [ByteClass; 256] = {
     let mut classes = [ByteClass::Plain; 256];
     let mut byte = 0;
@@ -40,6 +41,26 @@ const BYTE_CLASSES: [ByteClass; 256] = {
     classes[0xEF] = ByteClass::NonCharacterLead;
     classes
 };
+
+impl ByteClass {
+    /// How many bytes at the start of `bytes` are plain. Most text has no
+    /// other bytes, so it is looked at in groups first.
+    #[inline]
+    fn plain_run(bytes: &[u8]) -> usize {
+        let class = |byte: &u8| BYTE_CLASSES[usize::from(*byte)];
+        let (groups, _) = bytes.as_chunks::<8>();
+        let plain = groups
+            .iter()
+            .take_while(|group| {
+                let seen = group.iter().fold(0, |seen, byte| seen | class(byte) as u8);
+                seen == Self::Plain as u8
+            })
+            .count();
+        let run = plain * 8;
+        let rest = bytes[run..].iter();
+        run + rest.take_while(|byte| class(byte) == Self::Plain).count()
+    }
+}
 
 /// Where escaped text goes: element content or a quoted attribute value.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -232,13 +253,12 @@ impl Fragment {
         let bytes = text.as_bytes();
         let mut run = 0;
         let mut index = 0;
-        while index < bytes.len() {
-            let byte = bytes[index];
+        loop {
+            index += ByteClass::plain_run(&bytes[index..]);
+            let Some(&byte) = bytes.get(index) else {
+                break;
+            };
             let class = BYTE_CLASSES[usize::from(byte)];
-            if class == ByteClass::Plain {
-                index += 1;
-                continue;
-            }
             let replacement = match class {
                 ByteClass::Forbidden => {
                     return Err(WriteError::Unsupported("invalid XML 1.0 character"));
