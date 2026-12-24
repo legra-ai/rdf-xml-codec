@@ -177,6 +177,11 @@ that a change to an ontology is a small diff. They take the ordered subjects of
 - A blank node that is used twice has an `rdf:nodeID` made from its content.
 - No literal changes. What RDF/XML cannot say, such as a property that ends in
   `/1`, is a `Form1Error`.
+- Comments stay with what they belong to if you read them with
+  `RdfXmlReader::with_comments` and give them to the `OrderingStage`.
+  `Form1StartComments` and `Form1Writer::comment_at_end` are for those of the
+  document itself. A comment on the type that names an element goes above the
+  element. What XML cannot hold, such as `--`, is a `Form1Error`.
 - `rdf:parseType="Collection"` has no place for a literal. The cells of a list
   with literals are written with `rdf:first` and `rdf:rest`.
 
@@ -211,7 +216,9 @@ blank nodes nested where they are used.
   cannot tell. `LentTriple::datatype_origin` answers the same.
 - `RdfXmlReader::omissions` counts the comments and processing instructions that
   are not in the graph, and tells where the first one is, so that a program can
-  warn before it writes a document without them.
+  warn before it writes a document without them. With the feature
+  `document-writer`, `RdfXmlReader::with_comments` keeps the comments and tells
+  what each one belongs to.
 - `RdfXmlReader::declared_prefixes` lists the namespace prefixes of the document,
   each with its first binding, for a caller that writes them again. Ask for it
   with `Config::with_declared_prefixes`, which also sets how many bytes they may

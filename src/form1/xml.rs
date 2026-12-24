@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use rdf_canonical_form::Comment;
+
 use super::{Form1Error, Form1Writer};
 
 /// Writes lines with four spaces per level.
@@ -28,6 +30,40 @@ impl Xml {
         self.text.extend(std::iter::repeat_n(' ', indent));
         self.text.push_str(markup);
         self.text.push('\n');
+    }
+
+    /// Write a comment on lines of its own. All its lines get the indentation
+    /// of the first.
+    pub(super) fn comment(&mut self, comment: &Comment) -> Result<(), Form1Error> {
+        let markup = Self::comment_markup(comment)?;
+        let mut lines = markup.split('\n');
+        self.line(lines.next().unwrap_or_default());
+        for line in lines {
+            if line.is_empty() {
+                self.blank_line();
+            } else {
+                self.line(line);
+            }
+        }
+        Ok(())
+    }
+
+    /// Put a comment of one line at the end of the last line.
+    pub(super) fn comment_beside(&mut self, comment: &Comment) -> Result<(), Form1Error> {
+        let markup = Self::comment_markup(comment)?;
+        self.text.truncate(self.text.trim_end_matches('\n').len());
+        self.text.extend([" ", &markup, "\n"]);
+        Ok(())
+    }
+
+    fn comment_markup(comment: &Comment) -> Result<String, Form1Error> {
+        let text = comment.text();
+        if Form1Writer::accepts_comment(text) {
+            Ok(["<!--", text, "-->"].concat())
+        } else {
+            let text = text.to_owned();
+            Err(Form1Error::Comment { text })
+        }
     }
 
     pub(super) fn blank_line(&mut self) {

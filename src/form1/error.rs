@@ -31,6 +31,13 @@ pub enum Form1Error {
         /// The text it occurs in.
         text: String,
     },
+    /// XML cannot hold a comment with `--` in it, `-` at its end, or a
+    /// character that XML 1.0 does not have.
+    #[error("XML cannot represent the comment {text:?}")]
+    Comment {
+        /// The text of the comment.
+        text: String,
+    },
     /// The elements nest too deep.
     #[error("the elements nest deeper than {limit} levels")]
     Depth {

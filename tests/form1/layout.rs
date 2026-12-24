@@ -31,9 +31,14 @@ async fn comments_and_instructions_are_counted() {
     assert_eq!((omissions.comments(), omissions.instructions()), (2, 1));
     let first = omissions.first().unwrap();
     assert_eq!((first.line().get(), first.byte_offset()), (2, 39));
+    let instruction = omissions.first_instruction().unwrap();
+    assert_eq!(
+        (instruction.line().get(), instruction.byte_offset()),
+        (3, 52)
+    );
     let none = Document::read(EXPECTED).await.unwrap().omissions;
-    assert_eq!((none.comments(), none.instructions()), (0, 0));
-    assert_eq!(none.first(), None);
+    // The comments are still there.
+    assert_eq!((none.comments(), none.instructions()), (2, 0));
 }
 
 #[tokio::test]

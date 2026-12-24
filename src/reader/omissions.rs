@@ -10,7 +10,8 @@ use rdf_structural_model::DocumentPosition;
 pub struct Omissions {
     comments: u64,
     instructions: u64,
-    first: Option<DocumentPosition>,
+    first_comment: Option<DocumentPosition>,
+    first_instruction: Option<DocumentPosition>,
 }
 
 /// One of them.
@@ -23,11 +24,12 @@ pub(crate) enum Omission {
 impl Omissions {
     #[cold]
     pub(super) fn add(&mut self, omission: Omission, position: DocumentPosition) {
-        match omission {
-            Omission::Comment => self.comments += 1,
-            Omission::Instruction => self.instructions += 1,
-        }
-        self.first.get_or_insert(position);
+        let (count, first) = match omission {
+            Omission::Comment => (&mut self.comments, &mut self.first_comment),
+            Omission::Instruction => (&mut self.instructions, &mut self.first_instruction),
+        };
+        *count += 1;
+        first.get_or_insert(position);
     }
 
     /// The number of comments.
@@ -45,6 +47,20 @@ impl Omissions {
     /// Where the first of them starts.
     #[must_use]
     pub const fn first(self) -> Option<DocumentPosition> {
-        self.first
+        match (self.first_comment, self.first_instruction) {
+            (Some(comment), Some(instruction))
+                if instruction.byte_offset() < comment.byte_offset() =>
+            {
+                Some(instruction)
+            }
+            (Some(comment), _) => Some(comment),
+            (None, instruction) => instruction,
+        }
+    }
+
+    /// Where the first processing instruction starts.
+    #[must_use]
+    pub const fn first_instruction(self) -> Option<DocumentPosition> {
+        self.first_instruction
     }
 }

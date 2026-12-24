@@ -73,6 +73,7 @@ impl Document {
             context,
             identity,
         };
+        self.saw_property();
         match attrs.parse_type.as_deref() {
             Some(parse_type) => self.start_parse_type(parse_type, attrs, head),
             None => self.start_plain_property(attributes, head),
@@ -143,6 +144,7 @@ impl Document {
                 ));
             }
             self.output.begin_capture()?;
+            self.saw_term();
             self.push_frame(Frame::TripleTerm(Box::new(TripleTerm {
                 subject,
                 predicate,
@@ -164,15 +166,14 @@ impl Document {
                 subject,
                 predicate,
                 context,
+                head: None,
                 tail: None,
             })));
         } else {
             let resource = fresh_blank(&self.config, &mut self.anonymous_nodes)?;
-            self.output.statement(
-                Triple::new(subject, predicate, Term::BlankNode(resource.clone())),
-                None,
-                identity,
-            );
+            let statement = Triple::new(subject, predicate, Term::BlankNode(resource.clone()));
+            self.saw_resource(&statement);
+            self.output.statement(statement, None, identity);
             self.push_frame(Node::frame(context, Subject::BlankNode(resource)));
         }
         Ok(())

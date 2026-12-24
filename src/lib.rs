@@ -49,7 +49,7 @@ pub use document_writer::{
 };
 pub use error::Error;
 #[cfg(feature = "document-writer")]
-pub use form1::{Form1Error, Form1Writer};
+pub use form1::{Form1Error, Form1StartComments, Form1Writer};
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};
 pub use reader::{LentTriple, Omissions, RdfXmlReader};

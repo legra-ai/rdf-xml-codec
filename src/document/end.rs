@@ -13,16 +13,20 @@ impl Document {
             Some(Frame::TripleTerm(term)) => {
                 let (captured, datatype) = self.output.end_capture()?;
                 let object = Term::Triple(Box::new(captured));
-                self.output
-                    .triple(Triple::new(term.subject, term.predicate, object), datatype);
+                let statement = Triple::new(term.subject, term.predicate, object);
+                self.saw_term_end(&statement);
+                self.output.triple(statement, datatype);
             }
             Some(Frame::Collection(collection)) => {
                 let link = collection.link(Term::Iri(self.rdf.nil()), &self.rdf.rest());
+                self.saw_collection_end(&collection, &link);
                 self.output.statement(link, None, collection.identity);
             }
             Some(Frame::Property) => {
+                let is_unwatched = self.is_unwatched();
                 let entry = self.properties.close();
-                if entry.attributes.is_empty()
+                if is_unwatched
+                    && entry.attributes.is_empty()
                     && !entry.identity.is_some()
                     && let Some(slot) = self.output.vacant_ready()
                 {
@@ -57,12 +61,11 @@ impl Document {
                         self.config.max_literal_bytes,
                     );
                 }
-                self.output.statement(
-                    Triple::new(self.enclosing_subject(), predicate, object),
-                    datatype,
-                    identity,
-                );
+                let statement = Triple::new(self.enclosing_subject(), predicate, object);
+                self.saw_property_end(Some(&statement));
+                self.output.statement(statement, datatype, identity);
             }
+            Some(Frame::Node(node)) => self.saw_node_end(&node.subject),
             _ => {}
         }
         Ok(())
