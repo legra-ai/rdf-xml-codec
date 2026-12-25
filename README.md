@@ -172,8 +172,9 @@ that a change to an ontology is a small diff. They take the ordered subjects of
 
 - Only element names have a prefix, and only the prefixes in use are declared.
   `Form1Writer::namespaces` tells which ones a statement needs.
-- The first type that XML can use as a name is the element of a subject; the
-  others are `rdf:type` properties.
+- An individual is an `owl:NamedIndividual` element. For any other subject, the
+  first type that XML can use as a name is the element. The other types are
+  `rdf:type` properties.
 - A blank node that is used twice has an `rdf:nodeID` made from its content.
 - No literal changes. What RDF/XML cannot say, such as a property that ends in
   `/1`, is a `Form1Error`.

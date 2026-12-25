@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF
+    xmlns:ex="http://example.org/"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+
+    <!-- the kind -->
+    <owl:NamedIndividual rdf:about="http://example.org/a">
+        <!-- the class -->
+        <rdf:type rdf:resource="http://example.org/B"/>
+        <rdf:type rdf:resource="urn:C"/>
+        <ex:has>
+            <owl:NamedIndividual>
+                <rdf:type rdf:resource="http://example.org/B"/>
+                <ex:has>1</ex:has>
+            </owl:NamedIndividual>
+        </ex:has>
+    </owl:NamedIndividual>
+
+    <ex:A rdf:about="http://example.org/b">
+        <rdf:type rdf:resource="http://example.org/B"/>
+    </ex:A>
+
+</rdf:RDF>

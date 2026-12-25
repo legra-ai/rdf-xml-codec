@@ -115,3 +115,16 @@ async fn what_xml_cannot_say_is_an_error() {
         }
     ));
 }
+
+/// Whatever other types it has, as a subject and as a value.
+#[tokio::test]
+async fn an_individual_has_its_own_element() {
+    let source = include_str!("individuals.rdf");
+    let expected = include_str!("individuals_expected.rdf");
+    let document = Document::read(source).await.unwrap();
+    let written = document.form_1().await.unwrap();
+    assert_eq!(written, expected);
+    let read = Document::read(&written).await.unwrap();
+    assert_eq!(read.fingerprint(), document.fingerprint());
+    assert_eq!(read.form_1().await.unwrap(), written);
+}
