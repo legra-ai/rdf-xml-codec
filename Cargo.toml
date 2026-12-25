@@ -26,7 +26,7 @@ iri-rfc3987 = "0.3.22"
 iri-namespace = "0.2.43"
 memory-budget = { version = "0.1.35", default-features = false }
 rdf-structural-model = "0.7.39"
-rdf-canonical-form = { version = "0.0.7", optional = true }
+rdf-canonical-form = { version = "0.0.8", optional = true }
 rdf-reasoning = "2.23.11"
 quick-xml = "0.42.0"
 memchr = "2.8.0"
