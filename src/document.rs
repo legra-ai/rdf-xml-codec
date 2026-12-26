@@ -23,6 +23,7 @@ use crate::emission::Output;
 use crate::frame::{Frame, Node};
 use crate::language_contexts::LanguageContexts;
 use crate::local_entities::LocalEntities;
+use crate::ordinal::NodeOrdinal;
 use crate::property_stack::PropertyStack;
 use crate::reader::Omission;
 use crate::scopes::{NamespaceScopes, ScopeBuffers};
@@ -47,6 +48,8 @@ pub(crate) struct Document {
     frames: Vec<Frame>,
     root_found: bool,
     anonymous_nodes: usize,
+    /// Top-level node elements started so far.
+    top_nodes: u64,
     ids: IdRegistry,
     declaration_seen: bool,
     scopes: NamespaceScopes,
@@ -104,6 +107,7 @@ impl Document {
             frames: buffers.frames,
             root_found: false,
             anonymous_nodes: 0,
+            top_nodes: 0,
             ids,
             declaration_seen: false,
             scopes,
@@ -146,6 +150,12 @@ impl Document {
         &self,
     ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
         self.scopes.every_declared()
+    }
+
+    /// The top-level node element of the last triple: an event is only
+    /// handled once the triples of those before it are taken.
+    pub(crate) const fn node_ordinal(&self) -> NodeOrdinal {
+        NodeOrdinal::latest(self.top_nodes)
     }
 
     /// Apply one XML event, scheduling the triples it completes.

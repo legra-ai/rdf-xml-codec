@@ -226,6 +226,13 @@ blank nodes nested where they are used.
   take. `RdfXmlReader::prefix_declarations` lists every distinct pair of prefix
   and namespace instead, so also the later namespaces of a prefix that the
   document binds again.
+- `RdfXmlReader::node_ordinal` numbers the top-level node elements. All triples of
+  what is nested in one have its number, so a program that keeps nodes without a
+  name together with what they describe knows when it has seen all of one.
+  `LentTriple::node_ordinal` answers the same.
+- `RdfXmlReader::position` is the byte offset and line of the XML event that
+  completed the triple returned last, for a program that itself refuses a triple
+  the grammar allows. It is worked out on request, so reading costs nothing more.
 - `RdfXmlReader::error_position` is the byte offset and line of the XML event at
   which reading failed. It does not depend on how the input was divided into
   reads.

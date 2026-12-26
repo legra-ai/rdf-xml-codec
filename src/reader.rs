@@ -17,7 +17,7 @@ pub use self::{lent::LentTriple, omissions::Omissions};
 use crate::document::{Document, Held, Progress, Pulled};
 use crate::terms::blank_origin;
 use crate::tokenizer::Tokenizer;
-use crate::{Config, Error, ReaderBuffers};
+use crate::{Config, Error, NodeOrdinal, ReaderBuffers};
 
 #[cfg(feature = "document-writer")]
 mod commented;
@@ -138,6 +138,11 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         self.document.datatype_origin()
     }
 
+    /// Which top-level node element the triple returned last came from.
+    pub const fn node_ordinal(&self) -> NodeOrdinal {
+        self.document.node_ordinal()
+    }
+
     /// The prefixes that the document has declared so far, in document
     /// order, each with the namespace it was bound to first.
     ///
@@ -167,6 +172,19 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         &self,
     ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
         self.document.prefix_declarations()
+    }
+
+    /// Where the triple returned last is in the document: the byte offset and
+    /// line of the start of the XML event that completed it.
+    ///
+    /// For a property with text that is its end tag, and for a type, a
+    /// property attribute or `rdf:resource` the start tag it is in. After
+    /// the last triple it is the end of the document, and after an error it
+    /// is [`Self::error_position`].
+    ///
+    /// It is worked out when asked for, so reading costs nothing more.
+    pub fn position(&self) -> DocumentPosition {
+        self.failed_at.unwrap_or_else(|| self.source.position())
     }
 
     /// Where the document could not be read further: the byte offset and
