@@ -243,3 +243,17 @@ async fn refuses_reference_chains_beyond_the_depth_limit() {
         Err(Error::EntityDepthLimit { limit: 16 })
     ));
 }
+
+#[tokio::test]
+async fn an_entity_in_an_attribute_can_have_spaces_and_ampersands() {
+    let xml = br#"<!DOCTYPE rdf:RDF [<!ENTITY s "a &amp;
+	b"><!ENTITY l "&#13;&#10;">]>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:e:">
+  <rdf:Description rdf:about="urn:s" e:p="1 &s; &amp;&#10;&l;2"/>
+</rdf:RDF>"#;
+    let triples = read_all(xml.as_slice(), &config(4096)).await.unwrap();
+    let Term::Literal(literal) = triples[0].object() else {
+        panic!("expected literal")
+    };
+    assert_eq!(literal.lexical(), "1 a &  b &\n  2");
+}

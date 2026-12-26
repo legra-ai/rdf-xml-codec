@@ -39,11 +39,14 @@ bytes for each byte read so far; a document that grows more is refused with the
 same error, so a small file cannot become gigabytes. The expanded attribute bytes of one start
 tag also count against the XML event budget before expansion. Parameter
 entities, recursive references, markup in replacement text and
-redeclarations are refused, as are declared entity references inside XML
-literals.
+redeclarations are refused.
 
 The reader serializes `rdf:parseType="Literal"` and unrecognized parseType values as bounded `rdf:XMLLiteral` lexical forms with in-scope namespace bindings. This follows
 the namespace-preserving serialization in the [RDF 1.1 syntax guidance](https://www.w3.org/TR/rdf11-xml/#parseTypeLiteralPropertyElt).
+The characters are those of canonical XML: a reference gives its character
+(`&#x41;` is `A`) or the text of its entity, a CDATA section gives escaped
+text, and only `&`, `<`, `>` and a carriage return are written as references
+in text. Attributes and namespace declarations keep their order.
 Select `Config::with_xml_literals(XmlLiteralMode::ExclusiveCanonical)` to
 produce exclusive XML 1.0 canonical bytes with comments and an empty
 inclusive-prefix list. Both grammar versions can use this mode. It applies

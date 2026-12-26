@@ -18,9 +18,14 @@ pub enum Syntax {
 }
 
 /// Lexical serialization of RDF/XML parse-type literals.
+///
+/// Both modes write text, attribute values, comments and processing
+/// instructions as canonical XML does: `&#x41;` is `A`, a CDATA section is
+/// escaped text, and a carriage return from a reference is `&#xD;`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum XmlLiteralMode {
-    /// Serialize the fragment with its inherited namespace bindings.
+    /// Serialize the fragment with its inherited namespace bindings, and keep
+    /// the order of attributes and namespace declarations of the source.
     #[default]
     PreserveNamespaces,
     /// Apply exclusive XML 1.0 canonicalization with comments and an empty prefix list.

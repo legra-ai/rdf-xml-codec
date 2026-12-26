@@ -264,7 +264,7 @@ impl Document {
             config.max_literal_bytes,
             remaining_depth,
             config.max_depth,
-            &self.entities,
+            &mut self.entities,
         )? {
             return Ok(());
         }

@@ -128,7 +128,11 @@ impl<'d> Expansion<'d> {
     }
 }
 
-fn character_reference(number: &str) -> Result<char, Error> {
+/// The character of a reference `&#number;`.
+pub(super) fn character_reference(number: &str) -> Result<char, Error> {
+    if number.contains('+') {
+        return Err(Error::Syntax("invalid XML character reference"));
+    }
     let code = match number.strip_prefix('x') {
         Some(hex) => u32::from_str_radix(hex, 16),
         None => number.parse(),

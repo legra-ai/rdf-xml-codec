@@ -1,5 +1,11 @@
 //! Serialize XML Infoset content while retaining in-scope namespaces.
+//!
+//! Text, attribute values, comments and processing instructions get the text
+//! of [canonical XML](https://www.w3.org/TR/xml-c14n#ProcessingModel): the
+//! characters that a reference stands for, and the same few references for the
+//! characters that need one, however the source spells them.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use quick_xml::events::Event;
@@ -43,7 +49,7 @@ impl Fragment {
         limit: usize,
         remaining_depth: usize,
         depth_limit: usize,
-        entities: &LocalEntities,
+        entities: &mut LocalEntities,
     ) -> Result<bool, Error> {
         match event {
             Event::Start(start) => {
@@ -51,6 +57,8 @@ impl Fragment {
                     return Err(Error::DepthLimit { limit: depth_limit });
                 }
                 scopes.element(start.name())?;
+                self.push("<", limit)?;
+                self.push(start.name().as_ref(), limit)?;
                 // bounded: the attributes of one start tag, capped by the per-event input budget.
                 let mut names = HashSet::new();
                 for attr in start.attributes() {
@@ -58,6 +66,7 @@ impl Fragment {
                     let name = QualifiedName::parse(attr.key)?;
                     let value = entities.normalize(&attr)?;
                     check_text(&value)?;
+                    self.attribute(attr.key.as_ref(), &value, limit)?;
                     if attr.key.as_namespace_binding().is_some() {
                         continue;
                     }
@@ -71,22 +80,15 @@ impl Fragment {
                         return Err(Error::Syntax("duplicate expanded XML literal attribute"));
                     }
                 }
-                self.push("<", limit)?;
-                self.normalized(
-                    start.as_ref().trim_end_matches([' ', '\t', '\r', '\n']),
-                    limit,
-                )?;
                 if self.depth == 0 {
                     for binding in scopes.inherited() {
-                        self.push(" xmlns", limit)?;
-                        if !binding.label().is_default() {
-                            self.push(":", limit)?;
-                            self.push(binding.label().as_str(), limit)?;
-                        }
-                        self.push("=\"", limit)?;
                         let namespace = binding.namespace().unwrap_or_default();
-                        self.push(&quick_xml::escape::escape(namespace), limit)?;
-                        self.push("\"", limit)?;
+                        if binding.label().is_default() {
+                            self.attribute("xmlns", namespace, limit)?;
+                        } else {
+                            let name = format!("xmlns:{}", binding.label().as_str());
+                            self.attribute(&name, namespace, limit)?;
+                        }
                     }
                 }
                 self.push(">", limit)?;
@@ -103,47 +105,77 @@ impl Fragment {
                 if text.as_ref().contains("]]>") {
                     return Err(Error::Syntax("CDATA terminator in XML literal text"));
                 }
-                self.normalized(text.as_ref(), limit)?;
+                self.text(&normalized(text.as_ref())?, limit)?;
             }
-            Event::CData(text) => {
-                self.push("<![CDATA[", limit)?;
-                self.normalized(text.as_ref(), limit)?;
-                self.push("]]>", limit)?;
-            }
+            Event::CData(text) => self.text(&normalized(text.as_ref())?, limit)?,
             Event::Comment(text) => {
                 self.push("<!--", limit)?;
-                self.normalized(text.as_ref(), limit)?;
+                self.push(&normalized(text.as_ref())?, limit)?;
                 self.push("-->", limit)?;
             }
             Event::PI(text) => {
+                let text = normalized(text.as_ref())?;
+                let (target, data) = text.split_once([' ', '\t', '\n']).unwrap_or((&text, ""));
+                let data = data.trim_start_matches([' ', '\t', '\n']);
                 self.push("<?", limit)?;
-                self.normalized(text.as_ref(), limit)?;
+                self.push(target, limit)?;
+                if !data.is_empty() {
+                    self.push(" ", limit)?;
+                    self.push(data, limit)?;
+                }
                 self.push("?>", limit)?;
             }
-            Event::GeneralRef(reference) => {
-                if let Some(value) = reference.resolve_char_ref()? {
-                    check_text(value.encode_utf8(&mut [0; 4]))?;
-                } else if !matches!(reference.as_ref(), "amp" | "lt" | "gt" | "quot" | "apos") {
-                    return Err(Error::Syntax("undeclared XML literal entity"));
+            Event::GeneralRef(reference) => match reference.resolve_char_ref()? {
+                Some(character) => {
+                    let mut bytes = [0; 4];
+                    let character = character.encode_utf8(&mut bytes);
+                    self.text(check_text(character)?, limit)?;
                 }
-                self.push("&", limit)?;
-                self.push(reference.as_ref(), limit)?;
-                self.push(";", limit)?;
-            }
+                None => {
+                    let replacement = entities.expand(reference.as_ref())?;
+                    self.text(check_text(replacement)?, limit)?;
+                }
+            },
             _ => return Err(Error::Syntax("invalid XML literal event")),
         }
         Ok(false)
     }
 
-    fn normalized(&mut self, text: &str, limit: usize) -> Result<(), Error> {
-        check_text(text)?;
-        let mut remaining = text;
-        while let Some((before, after)) = remaining.split_once('\r') {
-            self.push(before, limit)?;
-            self.push("\n", limit)?;
-            remaining = after.strip_prefix('\n').unwrap_or(after);
+    /// Append character data.
+    fn text(&mut self, text: &str, limit: usize) -> Result<(), Error> {
+        self.escaped(text, ['&', '<', '>', '\r'].as_slice(), limit)
+    }
+
+    /// Append an attribute or a namespace declaration.
+    fn attribute(&mut self, name: &str, value: &str, limit: usize) -> Result<(), Error> {
+        self.push(" ", limit)?;
+        self.push(name, limit)?;
+        self.push("=\"", limit)?;
+        self.escaped(value, ['&', '<', '"', '\t', '\n', '\r'].as_slice(), limit)?;
+        self.push("\"", limit)
+    }
+
+    /// Append `text` with a reference for each character of `special`.
+    fn escaped(&mut self, text: &str, special: &[char], limit: usize) -> Result<(), Error> {
+        let mut rest = text;
+        while let Some(at) = rest.find(special) {
+            self.push(&rest[..at], limit)?;
+            self.push(
+                match rest.as_bytes()[at] {
+                    b'&' => "&amp;",
+                    b'<' => "&lt;",
+                    b'>' => "&gt;",
+                    b'"' => "&quot;",
+                    b'\t' => "&#x9;",
+                    b'\n' => "&#xA;",
+                    _ => "&#xD;",
+                },
+                limit,
+            )?;
+            // The special characters are ASCII.
+            rest = &rest[at + 1..];
         }
-        self.push(remaining, limit)
+        self.push(rest, limit)
     }
 
     fn push(&mut self, text: &str, limit: usize) -> Result<(), Error> {
@@ -153,4 +185,13 @@ impl Fragment {
         self.text.push_str(text);
         Ok(())
     }
+}
+
+/// Text of the source, checked, with `\n` for each line end.
+fn normalized(text: &str) -> Result<Cow<'_, str>, Error> {
+    check_text(text)?;
+    if !text.contains('\r') {
+        return Ok(Cow::Borrowed(text));
+    }
+    Ok(Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n")))
 }
