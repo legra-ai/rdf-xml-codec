@@ -58,7 +58,13 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
             return Err(WriteError::NestingLimit { limit: 0 });
         }
         self.fragment.clear();
-        let mut renderer = Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting);
+        let mut renderer = Renderer::new(
+            &mut self.fragment,
+            &self.names,
+            &mut self.abbreviator,
+            self.rdf12,
+            self.nesting,
+        );
         let (update, element) =
             renderer.begin_anonymous(subject.into(), predicate.into(), &self.node)?;
         self.node.apply(update, &self.names.node_prefix);
@@ -85,8 +91,14 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
             });
         }
         self.fragment.clear();
-        let element = Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting)
-            .anonymous_property(predicate.into(), self.node.namespace())?;
+        let element = Renderer::new(
+            &mut self.fragment,
+            &self.names,
+            &mut self.abbreviator,
+            self.rdf12,
+            self.nesting,
+        )
+        .anonymous_property(predicate.into(), self.node.namespace())?;
         self.anonymous.elements.push(element);
         self.deliver().await
     }
@@ -105,7 +117,14 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         self.require_running()?;
         let depth = self.anonymous.depth()?;
         self.fragment.clear();
-        Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting).nested_property(
+        Renderer::new(
+            &mut self.fragment,
+            &self.names,
+            &mut self.abbreviator,
+            self.rdf12,
+            self.nesting,
+        )
+        .nested_property(
             predicate.into(),
             &object.into(),
             self.node.namespace(),

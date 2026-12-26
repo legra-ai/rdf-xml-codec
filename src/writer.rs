@@ -2,7 +2,7 @@
 
 use std::num::NonZeroUsize;
 
-use iri_namespace::PrefixMap;
+use iri_namespace::{Abbreviator, PrefixMap};
 use iri_rfc3987::Iri;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
@@ -64,6 +64,7 @@ pub struct Writer<W> {
     sink: W,
     fragment: Fragment,
     names: Names,
+    abbreviator: Abbreviator,
     node: OpenNode,
     anonymous: AnonymousNodes,
     rdf12: bool,
@@ -85,10 +86,12 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     }
 
     fn with_version(sink: W, max_fragment_bytes: NonZeroUsize, rdf12: bool) -> Self {
+        let names = Names::new(rdf12, &PrefixMap::default());
         Self {
             sink,
             fragment: Fragment::new(max_fragment_bytes.get()),
-            names: Names::new(rdf12, &PrefixMap::default()),
+            abbreviator: names.abbreviator(),
+            names,
             node: OpenNode::default(),
             anonymous: AnonymousNodes::default(),
             rdf12,
@@ -118,6 +121,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
             ));
         }
         self.names = Names::new(self.rdf12, prefixes);
+        self.abbreviator = self.names.abbreviator();
         Ok(self)
     }
 
@@ -158,8 +162,14 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     pub async fn write<'a>(&mut self, triple: impl Into<TripleView<'a>>) -> Result<(), WriteError> {
         self.require_idle()?;
         self.fragment.clear();
-        let update = Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting)
-            .statement(&triple.into(), &self.node)?;
+        let update = Renderer::new(
+            &mut self.fragment,
+            &self.names,
+            &mut self.abbreviator,
+            self.rdf12,
+            self.nesting,
+        )
+        .statement(&triple.into(), &self.node)?;
         self.node.apply(update, &self.names.node_prefix);
         // As `deliver`, whose own future costs more than it does.
         self.stopped = true;
@@ -237,8 +247,14 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         }
         self.fragment.clear();
         if self.node.is_open() {
-            Renderer::new(&mut self.fragment, &self.names, self.rdf12, self.nesting)
-                .close_node(&self.node);
+            Renderer::new(
+                &mut self.fragment,
+                &self.names,
+                &mut self.abbreviator,
+                self.rdf12,
+                self.nesting,
+            )
+            .close_node(&self.node);
             self.node.close();
         }
         self.stopped = true;
