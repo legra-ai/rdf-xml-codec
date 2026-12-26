@@ -266,7 +266,11 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     fn handle_buffered_event(&mut self) -> Result<Option<Progress>, Error> {
         let document = &mut self.document;
         match self.source.next_event(|space| document.skips(space))? {
-            Some(event) => self.document.handle(event).map(Some),
+            Some(event) => {
+                let progress = document.handle(event)?;
+                document.check_growth(|| self.source.bytes_read())?;
+                Ok(Some(progress))
+            }
             None => Ok(None),
         }
     }

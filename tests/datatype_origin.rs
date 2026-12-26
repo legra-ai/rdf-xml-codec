@@ -166,3 +166,26 @@ fn the_deepest_triple_terms_fit_a_small_stack() {
         .join()
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_caller_can_allow_fewer_triple_terms() {
+    let read = async |levels: usize, limit: usize| {
+        let config = config().with_triple_nesting_limit(limit);
+        let text = nested(levels);
+        let mut reader = RdfXmlReader::new(text.as_bytes(), config);
+        reader.next_triple().await
+    };
+    assert!(read(2, 2).await.unwrap().is_some());
+    assert!(matches!(
+        read(3, 2).await,
+        Err(Error::TripleTermLimit { limit: 2 })
+    ));
+    assert!(matches!(
+        read(1, 0).await,
+        Err(Error::TripleTermLimit { limit: 0 })
+    ));
+    assert!(matches!(
+        read(129, usize::MAX).await,
+        Err(Error::TripleTermLimit { limit: 128 })
+    ));
+}

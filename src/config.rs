@@ -7,6 +7,7 @@ use iri_rfc3987::Iri;
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 
 use crate::budget::MemoryPlan;
+use crate::emission::MAX_TRIPLE_TERMS;
 
 /// RDF/XML grammar selected for an input document.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -35,6 +36,7 @@ pub struct Config {
     pub(crate) max_event_bytes: usize,
     pub(crate) max_literal_bytes: usize,
     pub(crate) max_depth: usize,
+    pub(crate) triple_nesting: usize,
     pub(crate) max_id_bytes: Option<NonZeroUsize>,
     pub(crate) max_prefix_bytes: Option<NonZeroUsize>,
     pub(crate) syntax: Syntax,
@@ -69,6 +71,7 @@ impl Config {
             max_event_bytes: 128 * 1024,
             max_literal_bytes: 1024 * 1024,
             max_depth: 64,
+            triple_nesting: Self::MAX_TRIPLE_NESTING,
             max_id_bytes: None,
             max_prefix_bytes: None,
             syntax: Syntax::Rdf12,
@@ -103,9 +106,26 @@ impl Config {
     }
 
     /// Set the maximum number of open XML elements in the parser. Triple
-    /// terms nest 128 deep at most, however many elements may be open.
+    /// terms have a limit of their own: [`Self::with_triple_nesting_limit`].
     pub const fn with_max_depth(mut self, max_depth: NonZeroUsize) -> Self {
         self.max_depth = max_depth.get();
+        self
+    }
+
+    /// The most triple terms inside one another that a reader can allow.
+    pub const MAX_TRIPLE_NESTING: usize = MAX_TRIPLE_TERMS;
+
+    /// Allow `levels` triple terms inside one another, however many elements
+    /// may be open. The default is [`Self::MAX_TRIPLE_NESTING`], and more
+    /// counts as that: they own their parts, so copying, comparing and
+    /// dropping them takes stack for every level. A document with more is
+    /// refused with [`Error::TripleTermLimit`](crate::Error::TripleTermLimit).
+    pub const fn with_triple_nesting_limit(mut self, levels: usize) -> Self {
+        self.triple_nesting = if levels < Self::MAX_TRIPLE_NESTING {
+            levels
+        } else {
+            Self::MAX_TRIPLE_NESTING
+        };
         self
     }
 

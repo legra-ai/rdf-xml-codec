@@ -84,15 +84,17 @@ impl<R> Input<R> {
         unsafe { str::from_utf8_unchecked(checked) }
     }
 
+    /// The byte offset of the window's first byte.
+    pub(super) const fn offset(&self) -> u64 {
+        self.front.byte_offset() + self.start as u64
+    }
+
     /// The document position of the window's first byte. Only text that
     /// leaves the buffer is counted on the way, so events carry no position.
     pub(super) fn position(&self) -> DocumentPosition {
         let text = &self.bytes[..self.start];
         let lines = memchr::memchr_iter(b'\n', text).count() as u64;
-        DocumentPosition::new(
-            self.front.byte_offset() + text.len() as u64,
-            self.front.line().saturating_add(lines),
-        )
+        DocumentPosition::new(self.offset(), self.front.line().saturating_add(lines))
     }
 
     /// Whether no byte follows the window. Invalid UTF-8 after the window

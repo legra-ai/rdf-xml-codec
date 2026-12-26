@@ -104,6 +104,11 @@ impl<R> Tokenizer<R> {
         self.input.position()
     }
 
+    /// The length of the document up to the end of the event read last.
+    pub(crate) const fn bytes_read(&self) -> u64 {
+        self.input.offset() + self.lent as u64
+    }
+
     /// The document budget's error once the source delivered more than
     /// the budget, which outranks every other outcome of the read.
     fn budgeted<T>(&self, result: Result<T, Error>) -> Result<T, Error> {

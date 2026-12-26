@@ -21,15 +21,26 @@ use expansion::Expansion;
 /// replacement text is character data, possibly built from character
 /// references and references to other internal entities. Nothing external
 /// is ever fetched: external subsets and external entities are refused, as
-/// are parameter entities and markup in replacement text. Expansion depth
-/// and the total replacement text are bounded by fixed limits.
+/// are parameter entities and markup in replacement text. Expansion depth,
+/// the total replacement text and what references add to the document are
+/// bounded by fixed limits.
 #[derive(Default)]
 pub(crate) struct LocalEntities {
     // bounded: total replacement text capped by `expansion::MAX_EXPANDED_BYTES`.
     values: BTreeMap<String, String>,
+    /// Bytes that references have added to the document so far.
+    added: u64,
 }
 
 impl LocalEntities {
+    /// What references may add to a document of any size.
+    const FREE_BYTES: u64 = 8 * 1024 * 1024;
+
+    /// What they may add besides, for each byte of the document. A reference
+    /// to a namespace of 60 bytes adds about 10 for each of its own bytes, and
+    /// it does not stand alone.
+    const BYTES_PER_BYTE: u64 = 32;
+
     /// Parse the content of one `<!DOCTYPE ...>` event.
     pub(crate) fn parse(input: &str) -> Result<Self, Error> {
         check_text(input)?;
@@ -56,6 +67,7 @@ impl LocalEntities {
         }
         Ok(Self {
             values: Expansion::new(&declared).expand_all()?,
+            added: 0,
         })
     }
 
@@ -106,16 +118,47 @@ impl LocalEntities {
         resolve_predefined_entity(name).or_else(|| self.values.get(name).map(String::as_str))
     }
 
+    /// The replacement of a reference in text, which counts as added.
+    pub(crate) fn expand(&mut self, name: &str) -> Result<&str, Error> {
+        if let Some(replacement) = resolve_predefined_entity(name) {
+            return Ok(replacement);
+        }
+        let replacement = self
+            .values
+            .get(name)
+            .ok_or(Error::Syntax("undeclared XML entity"))?;
+        self.added += Self::growth(name.len(), replacement) as u64;
+        Ok(replacement)
+    }
+
+    /// How many bytes longer `replacement` is than the reference to a name of
+    /// `name` bytes.
+    const fn growth(name: usize, replacement: &str) -> usize {
+        replacement.len().saturating_sub(name + "&;".len())
+    }
+
+    /// Refuse a document that grows too much by its references, of which
+    /// `read` tells how many bytes were read.
+    #[inline]
+    pub(crate) fn check_growth(&self, read: impl FnOnce() -> u64) -> Result<(), Error> {
+        if self.added <= Self::FREE_BYTES {
+            return Ok(());
+        }
+        let limit = Self::FREE_BYTES + read().saturating_mul(Self::BYTES_PER_BYTE);
+        if self.added > limit {
+            return Err(Error::EntityExpansionLimit {
+                limit: usize::try_from(limit).unwrap_or(usize::MAX),
+            });
+        }
+        Ok(())
+    }
+
     /// The normalized value of an attribute, expanding character, predefined
     /// and declared entities.
     pub(crate) fn normalize<'a>(&self, attr: &'a Attribute<'_>) -> Result<Cow<'a, str>, Error> {
         Ok(attr.normalized_value_with(XmlVersion::Explicit1_0, 1, |name| self.resolve(name))?)
     }
 
-    /// Refuse a start tag whose attribute values would expand beyond the
-    /// event budget, before any value is expanded.
-    /// Normalize `attr`, borrowing its value from the event when
-    /// normalization leaves it unchanged.
     /// The checked, normalized value of `attr`, borrowed when it holds
     /// nothing to normalize or check: one screen finds controls, references
     /// and the lead byte of the noncharacters together.
@@ -138,23 +181,36 @@ impl LocalEntities {
         Ok(Cow::Owned(normalized))
     }
 
-    pub(crate) fn check_start(&self, element: &BytesStart<'_>, limit: usize) -> Result<(), Error> {
+    /// Refuse a start tag whose attribute values would expand beyond the
+    /// event budget, before any value is expanded, and count what their
+    /// references add.
+    pub(crate) fn check_start(
+        &mut self,
+        element: &BytesStart<'_>,
+        limit: usize,
+    ) -> Result<(), Error> {
         if self.values.is_empty() {
             return Ok(());
         }
         let mut bytes = 0usize;
+        let mut added = 0usize;
         for attr in element.attributes() {
             let attr = attr.map_err(|_| Error::Syntax("invalid attribute"))?;
-            bytes = bytes.saturating_add(self.expanded_bytes(attr.value.as_bytes()));
+            let value = attr.value.as_bytes();
+            let more = self.added_bytes(value);
+            added = added.saturating_add(more);
+            bytes = bytes.saturating_add(value.len()).saturating_add(more);
             if bytes > limit {
                 return Err(Error::EventLimit { limit });
             }
         }
+        self.added += added as u64;
         Ok(())
     }
 
-    fn expanded_bytes(&self, value: &[u8]) -> usize {
-        let mut bytes = value.len();
+    /// What the references in `value` add to it.
+    fn added_bytes(&self, value: &[u8]) -> usize {
+        let mut bytes = 0usize;
         for reference in value.split(|&byte| byte == b'&').skip(1) {
             let Some(end) = reference.iter().position(|&byte| byte == b';') else {
                 continue;
@@ -162,7 +218,7 @@ impl LocalEntities {
             if let Ok(name) = std::str::from_utf8(&reference[..end])
                 && let Some(replacement) = self.values.get(name)
             {
-                bytes = bytes.saturating_add(replacement.len().saturating_sub(end + 2));
+                bytes = bytes.saturating_add(Self::growth(end, replacement));
             }
         }
         bytes

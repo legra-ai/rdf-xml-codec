@@ -143,7 +143,7 @@ impl Document {
                     "statement identity on a triple term property",
                 ));
             }
-            self.output.begin_capture()?;
+            self.output.begin_capture(self.config.triple_nesting)?;
             self.saw_term();
             self.push_frame(Frame::TripleTerm(Box::new(TripleTerm {
                 subject,
