@@ -5,6 +5,8 @@ use memchr::memmem;
 use quick_xml::errors::{IllFormedError, SyntaxError};
 use quick_xml::parser::{ElementParser, Parser, PiParser};
 
+use super::doctype::DoctypeScan;
+
 /// The longest event the scanner reports: offsets within an event are
 /// 32-bit, so a scan result fits in two registers.
 pub(super) const MAX_SCANNED_EVENT: usize = u32::MAX as usize - 1;
@@ -87,7 +89,7 @@ enum Pending {
     Instruction(PiParser),
     Comment,
     CData,
-    DocType,
+    DocType(DoctypeScan),
 }
 
 /// Scans one event at a time from the start of the window.
@@ -195,7 +197,9 @@ impl Scanner {
                 (Some(b'!'), None) => return Ok(None),
                 (Some(b'!'), Some(b'[')) => Pending::CData,
                 (Some(b'!'), Some(b'-')) => Pending::Comment,
-                (Some(b'!'), Some(b'D' | b'd')) => Pending::DocType,
+                (Some(b'!'), Some(b'D' | b'd')) => {
+                    Pending::DocType(DoctypeScan::after(DOCTYPE_OPEN.len()))
+                }
                 (Some(b'!'), Some(_)) => return Err(SyntaxError::InvalidBangMarkup.into()),
                 (Some(_), _) => Pending::Start(ElementParser::Outside),
             },
@@ -242,7 +246,7 @@ impl Scanner {
             },
             Pending::Comment => Self::delimited(window, last, from, &COMMENT),
             Pending::CData => Self::delimited(window, last, from, &CDATA),
-            Pending::DocType => Self::doctype(window, last),
+            Pending::DocType(scan) => Self::doctype(scan, window, last),
         }
     }
 
@@ -314,29 +318,23 @@ impl Scanner {
         }
     }
 
-    /// A document type declaration, delimited by quick-xml's own DTD scan.
-    /// It occurs at most once, so rescanning it after a refill costs little.
-    fn doctype(window: &[u8], last: bool) -> Result<Scan, quick_xml::Error> {
+    /// A document type declaration.
+    fn doctype(
+        scan: &mut DoctypeScan,
+        window: &[u8],
+        last: bool,
+    ) -> Result<Scan, quick_xml::Error> {
         let known = window.len().min(DOCTYPE_OPEN.len());
         if !window[..known].eq_ignore_ascii_case(&DOCTYPE_OPEN[..known]) {
             return Err(SyntaxError::UnclosedDoctype.into());
         }
-        let mut reader = quick_xml::Reader::from_reader(window);
-        match reader.read_event() {
-            Ok(quick_xml::events::Event::DocType(text)) => {
-                let content: &str = &text;
-                let start = content.as_ptr() as usize - window.as_ptr() as usize;
-                let len = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-                Ok(Scan::event(
-                    Token::DocType(Span::new(start, start + content.len())),
-                    len,
-                ))
-            }
-            Err(quick_xml::Error::Syntax(SyntaxError::UnclosedDoctype)) if !last => {
-                Ok(Scan::Incomplete)
-            }
-            Err(error) => Err(error),
-            Ok(_) => Err(SyntaxError::UnclosedDoctype.into()),
+        match scan.feed(window) {
+            Some(end) => Ok(Scan::event(
+                Token::DocType(Span::new(DOCTYPE_OPEN.len(), end)),
+                end + 1,
+            )),
+            None if last => Err(SyntaxError::UnclosedDoctype.into()),
+            None => Ok(Scan::Incomplete),
         }
     }
 }

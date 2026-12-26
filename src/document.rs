@@ -52,6 +52,8 @@ pub(crate) struct Document {
     top_nodes: u64,
     ids: IdRegistry,
     declaration_seen: bool,
+    /// Whether the XML declaration says `standalone="yes"`.
+    standalone: bool,
     scopes: NamespaceScopes,
     doctype_seen: bool,
     entities: LocalEntities,
@@ -110,6 +112,7 @@ impl Document {
             top_nodes: 0,
             ids,
             declaration_seen: false,
+            standalone: false,
             scopes,
             doctype_seen: false,
             entities: LocalEntities::default(),
@@ -167,6 +170,17 @@ impl Document {
 
     /// Apply one XML event, scheduling the triples it completes.
     pub(crate) fn handle(&mut self, event: Event<'_>) -> Result<Progress, Error> {
+        if let Event::Start(element) = &event
+            && let Some(element) = self
+                .entities
+                .complete(element, self.config.max_event_bytes)?
+        {
+            return self.apply(Event::Start(element));
+        }
+        self.apply(event)
+    }
+
+    fn apply(&mut self, event: Event<'_>) -> Result<Progress, Error> {
         if let Event::Start(element) = &event {
             self.entities
                 .check_start(element, self.config.max_event_bytes)?;
@@ -237,9 +251,11 @@ impl Document {
                     return Err(Error::Unsupported("only UTF-8 XML 1.0"));
                 }
                 self.declaration_seen = true;
+                self.standalone =
+                    matches!(declaration.standalone(), Some(Ok(value)) if value.as_ref() == "yes");
             }
             Event::DocType(value) if !self.root_found && !self.doctype_seen => {
-                self.entities = LocalEntities::parse(&value.xml10_content())?;
+                self.entities = LocalEntities::parse(&value.xml10_content(), self.standalone)?;
                 self.doctype_seen = true;
             }
             Event::DocType(_) => return Err(Error::Syntax("misplaced or repeated DOCTYPE")),
