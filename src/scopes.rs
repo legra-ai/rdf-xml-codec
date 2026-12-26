@@ -20,7 +20,7 @@ use self::name_cache::NameCache;
 pub(crate) use self::scoped::Scoped;
 use crate::base::Base;
 use crate::local_entities::LocalEntities;
-use crate::xml_name::{ExpandedName, QualifiedName, XmlName};
+use crate::xml_name::{ExpandedName, QualifiedName};
 use crate::{Error, XML};
 
 /// The classification of one attribute name of an RDF/XML element.
@@ -283,28 +283,33 @@ impl NamespaceScopes {
         ))
     }
 
-    /// Resolve an element name; unprefixed names take the default namespace.
-    pub(crate) fn element<'a>(&self, name: QName<'a>) -> Result<XmlName<'a>, Error> {
+    /// Check that an element name of an XML literal expands to an IRI;
+    /// unprefixed names take the default namespace, if there is one.
+    pub(crate) fn check_element(&self, name: QName<'_>) -> Result<(), Error> {
         let name = QualifiedName::parse(name)?;
-        match name.prefix() {
-            Some(prefix) => self.expand(prefix, name.local()).map(XmlName::Qualified),
-            None if self.binding("").is_some() => {
-                self.expand("", name.local()).map(XmlName::Qualified)
-            }
-            None => Ok(XmlName::Unqualified(name.local())),
-        }
+        let prefix = match name.prefix() {
+            Some(prefix) => prefix,
+            None if self.binding("").is_some() => "",
+            None => return Ok(()),
+        };
+        self.expanded_parts(prefix, name.local()).map(drop)
     }
 
-    /// Resolve an attribute name; unprefixed attributes have no namespace.
-    pub(crate) fn attribute<'a>(&self, name: QualifiedName<'a>) -> Result<XmlName<'a>, Error> {
-        match name.prefix() {
-            Some(prefix) => self.expand(prefix, name.local()).map(XmlName::Qualified),
-            None => Ok(XmlName::Unqualified(name.local())),
+    /// The namespace and the local name of the prefixed name
+    /// `prefix:local`, both checked as `NCName`s before. The IRI of the two
+    /// is only made when it could be invalid or must be resolved.
+    pub(crate) fn expanded_parts<'a>(
+        &'a self,
+        prefix: &str,
+        local: &'a str,
+    ) -> Result<(Cow<'a, str>, &'a str), Error> {
+        if let Some(index) = self.declarations.find(prefix)
+            && let Some(namespace) = self.declarations.at(index).namespace_before(local)
+        {
+            return Ok((Cow::Borrowed(namespace), local));
         }
-    }
-
-    fn expand(&self, prefix: &str, local: &str) -> Result<ExpandedName, Error> {
-        self.expand_at(prefix, local).map(|(name, _)| name)
+        let (name, _) = self.expand_at(prefix, local)?;
+        Ok((Cow::Owned(name.namespace().to_owned()), local))
     }
 
     /// Expand a name and report the index of the declaration it used.

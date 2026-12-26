@@ -103,11 +103,3 @@ impl ExpandedName {
         self.iri
     }
 }
-
-/// The result of resolving a qualified name against the in-scope namespaces.
-pub(crate) enum XmlName<'a> {
-    Qualified(ExpandedName),
-    /// A name with no namespace: an unprefixed attribute, or an unprefixed
-    /// element without a default namespace.
-    Unqualified(&'a str),
-}
