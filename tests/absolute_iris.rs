@@ -114,3 +114,25 @@ async fn the_writer_and_the_reader_keep_the_graph() {
         );
     }
 }
+
+/// A reference without a path takes the path of the base as it is written
+/// (RFC 3986 section 5.2.2); every other relative one loses its dot segments.
+#[tokio::test]
+async fn a_base_keeps_its_dot_segments() {
+    let base = "http://e.org/a/../b";
+    let nodes = "<rdf:Description rdf:about=\"\"><e:p rdf:resource=\"#f\"/>\
+                 <e:p rdf:resource=\"?q\"/><e:p rdf:resource=\"c\"/></rdf:Description>\
+                 <rdf:Description rdf:ID=\"i\"><e:p rdf:resource=\"\"/></rdf:Description>";
+    let triples = read(&format!(" xml:base=\"{base}\""), nodes).await;
+    let found: Vec<_> = triples.iter().map(|t| [subject(t), object(t)]).collect();
+    let [fragment, query, id] = ["#f", "?q", "#i"].map(|end| format!("{base}{end}"));
+    assert_eq!(
+        found,
+        [
+            [base, &*fragment],
+            [base, &*query],
+            [base, "http://e.org/c"],
+            [&*id, base]
+        ]
+    );
+}
