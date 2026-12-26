@@ -23,7 +23,7 @@ const MAX_EMISSIONS_PER_EVENT: usize = 4;
 /// The most triple terms inside one another. They own their parts, so copying,
 /// comparing and dropping them takes stack for every level; unoptimized code
 /// has room for over a thousand on a thread with a 2 MiB stack.
-const MAX_TRIPLE_TERMS: usize = 128;
+pub(crate) const MAX_TRIPLE_TERMS: usize = 128;
 
 /// One scheduled source of triples. A plain triple is held inline, so the
 /// common case allocates nothing beyond the triple itself.
@@ -229,11 +229,10 @@ impl Output {
     }
 
     /// Route the following triples into a new triple-term capture slot.
-    pub(crate) fn begin_capture(&mut self) -> Result<(), Error> {
-        if self.captures.len() == MAX_TRIPLE_TERMS {
-            return Err(Error::TripleTermLimit {
-                limit: MAX_TRIPLE_TERMS,
-            });
+    /// At most `limit` are open at a time.
+    pub(crate) fn begin_capture(&mut self, limit: usize) -> Result<(), Error> {
+        if self.captures.len() == limit {
+            return Err(Error::TripleTermLimit { limit });
         }
         self.captures.push(None);
         Ok(())

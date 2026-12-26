@@ -158,6 +158,13 @@ impl Document {
         NodeOrdinal::latest(self.top_nodes)
     }
 
+    /// Refuse a document that grows too much by its entity references, of
+    /// which `read` tells how many bytes were read.
+    #[inline]
+    pub(crate) fn check_growth(&self, read: impl FnOnce() -> u64) -> Result<(), Error> {
+        self.entities.check_growth(read)
+    }
+
     /// Apply one XML event, scheduling the triples it completes.
     pub(crate) fn handle(&mut self, event: Event<'_>) -> Result<Progress, Error> {
         if let Event::Start(element) = &event {
@@ -206,11 +213,7 @@ impl Document {
                     Some(character) => self.append(character.encode_utf8(&mut [0; 4]))?,
                     None => {
                         let name = check_text(value.as_ref())?;
-                        let replacement = self
-                            .entities
-                            .resolve(name)
-                            .ok_or(Error::Syntax("undeclared XML entity"))?
-                            .to_owned();
+                        let replacement = self.entities.expand(name)?.to_owned();
                         self.append(&replacement)?;
                     }
                 }

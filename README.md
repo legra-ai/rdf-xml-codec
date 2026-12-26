@@ -34,7 +34,9 @@ external is ever fetched: external subsets (`Error::ExternalSubset`) and
 is bounded by fixed limits: reference chains deeper than 16
 (`Error::EntityDepthLimit`) and more than 1 MiB of expanded replacement
 text per document (`Error::EntityExpansionLimit`) are refused, which stops
-exponential expansion attacks. The expanded attribute bytes of one start
+exponential expansion attacks. References may add 8 MiB to a document, plus 32
+bytes for each byte read so far; a document that grows more is refused with the
+same error, so a small file cannot become gigabytes. The expanded attribute bytes of one start
 tag also count against the XML event budget before expansion. Parameter
 entities, recursive references, markup in replacement text and
 redeclarations are refused, as are declared entity references inside XML
@@ -310,7 +312,7 @@ document and come on top of it:
 | An XML event (tag, text, comment, DOCTYPE) longer than the input buffer, which grows by doubling to hold it and returns to its planned size once two reads in a row no longer need more | `with_state_limits`, 128 KiB per event by default |
 | The decoded attributes of the current start tag | the same event limit, after entity expansion |
 | Literal text and XML literals being collected | `with_state_limits`, 1 MiB per literal by default; exclusive canonicalization needs further copies |
-| State of the open elements: names, subjects, predicates, contexts, namespace declarations, triple terms | `with_max_depth`, 64 elements by default, each within the event limit |
+| State of the open elements: names, subjects, predicates, contexts, namespace declarations, triple terms | `with_max_depth`, 64 elements by default, each within the event limit; `with_triple_nesting_limit`, 128 triple terms by default |
 | Entity declarations | 1 MiB of expanded text per document, fixed |
 | All `rdf:ID` values seen | their bytes: `with_max_id_bytes`, by default the document byte budget; the set itself adds 80 bytes or more per ID, which are not counted |
 | The declared prefixes, when asked for | `with_declared_prefixes` |
