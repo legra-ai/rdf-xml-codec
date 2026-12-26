@@ -1337,7 +1337,7 @@ dependencies = [
  "oxrdf",
  "oxrdfxml",
  "oxttl",
- "quick-xml 0.42.0",
+ "quick-xml 0.43.0",
  "rdf-canonical-form",
  "rdf-reader-rdfxml",
  "rdf-reasoning",

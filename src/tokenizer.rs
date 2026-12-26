@@ -14,7 +14,7 @@ use std::task::{Context, Poll, ready};
 
 use quick_xml::errors::IllFormedError;
 use quick_xml::events::{
-    BytesCData, BytesDecl, BytesEnd, BytesPI, BytesRef, BytesStart, BytesText, Event,
+    BytesCData, BytesComment, BytesDecl, BytesEnd, BytesPI, BytesRef, BytesStart, BytesText, Event,
 };
 use quick_xml::parser::{Parser, PiParser};
 use rdf_structural_model::DocumentPosition;
@@ -266,7 +266,10 @@ impl<R> Tokenizer<R> {
                 if content.contains("--") {
                     return Err(IllFormedError::DoubleHyphenInComment.into());
                 }
-                Event::Comment(BytesText::from_escaped(content))
+                Event::Comment(
+                    BytesComment::new(content)
+                        .map_err(|_| IllFormedError::DoubleHyphenInComment)?,
+                )
             }
             Token::CData(content) => Event::CData(BytesCData::new(content.of(text))),
             Token::DocType(content) => Event::DocType(BytesText::from_escaped(content.of(text))),
