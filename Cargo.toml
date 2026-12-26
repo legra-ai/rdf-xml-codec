@@ -23,7 +23,7 @@ document-writer = ["dep:rdf-canonical-form"]
 borrow-or-share = "0.2"
 thiserror = "2"
 iri-rfc3987 = "0.3.22"
-iri-namespace = "0.2.43"
+iri-namespace = "0.2.47"
 memory-budget = { version = "0.1.35", default-features = false }
 rdf-structural-model = "0.7.39"
 rdf-canonical-form = { version = "0.0.8", optional = true }
@@ -33,10 +33,9 @@ memchr = "2.8.0"
 tokio = { version = "1", features = ["io-util"] }
 
 [dev-dependencies]
-sort-governor = "0.4.23"
+sort-governor = "0.4.24"
 # Competitors, benchmarked in benches/comparison only.
 futures = "0.3.34"
-oxiri = "0.2.11"
 oxixml-model = "0.1.3"
 oxixml-rdfxml = { version = "0.1.3", features = ["async-tokio"] }
 oxrdf = { version = "0.3.6", features = ["rdf-12"] }
