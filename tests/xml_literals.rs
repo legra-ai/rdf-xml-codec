@@ -146,3 +146,37 @@ async fn the_writer_keeps_the_text_of_a_literal() {
         assert_eq!(read, [triple]);
     }
 }
+
+#[tokio::test]
+async fn two_attributes_must_not_expand_to_the_same_name() {
+    let declared = "xmlns:a='http://a.org/' xmlns:b='http://a.org/' xmlns:c='http://c.org/'";
+    for mode in MODES {
+        for refused in ["a:x='1' b:x='2'", "a:x='1' y='2' b:x='3'", "x='1' x='2'"] {
+            let content = format!("<e {declared} {refused}/>");
+            let failure = literal(&content, mode, 1 << 16).await;
+            assert!(matches!(failure, Err(Error::Syntax(_))), "{refused}");
+        }
+        for accepted in ["a:x='1' x='2'", "a:x='1' b:y='2'", "a:x='1' c:x='2'"] {
+            let content = format!("<e {declared} {accepted}/>");
+            assert!(literal(&content, mode, 1 << 16).await.is_ok(), "{accepted}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_name_in_a_literal_must_expand_to_an_iri() {
+    for mode in MODES {
+        for refused in [
+            "<n:b xmlns:n='http://[::1]'/>",
+            "<b xmlns='http://h:80'/>",
+            "<b xmlns:n='http://h:80' n:a=''/>",
+            "<n:b/>",
+            "<b n:a=''/>",
+        ] {
+            assert!(literal(refused, mode, 1 << 16).await.is_err(), "{refused}");
+        }
+        for accepted in ["<n:b xmlns:n='http://[::1]/'/>", "<b xmlns='http://h'/>"] {
+            assert!(literal(accepted, mode, 1 << 16).await.is_ok(), "{accepted}");
+        }
+    }
+}

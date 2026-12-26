@@ -170,10 +170,17 @@ impl LocalEntities {
     /// The checked, normalized value of `attr`, borrowed when it holds
     /// nothing to normalize or check: one screen finds controls, references
     /// and the lead byte of the noncharacters together.
+    #[inline]
     pub(crate) fn normalize_value<'e>(&self, attr: Attribute<'e>) -> Result<Cow<'e, str>, Error> {
         if !has_control_or(attr.value.as_bytes(), [b'&', 0xEF]) {
             return Ok(attr.value);
         }
+        self.normalize_checked(attr)
+    }
+
+    /// The checked, normalized value of an attribute that may need either.
+    #[inline(never)]
+    fn normalize_checked<'e>(&self, attr: Attribute<'e>) -> Result<Cow<'e, str>, Error> {
         let normalized = self.normalize(&attr)?;
         let unchanged = matches!(
             (&normalized, &attr.value),

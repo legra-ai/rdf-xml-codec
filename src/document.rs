@@ -268,6 +268,9 @@ impl Document {
         Ok(Progress::Reading)
     }
 
+    /// Apply an event inside an XML literal, apart from the events of the
+    /// graph, which are far more frequent.
+    #[inline(never)]
     fn xml_literal(&mut self, event: Event<'_>) -> Result<(), Error> {
         let config = &self.config;
         let remaining_depth = config.max_depth.saturating_sub(self.frames.len());
