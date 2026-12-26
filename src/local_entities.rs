@@ -15,7 +15,7 @@ use quick_xml::name::QName;
 use crate::Error;
 use crate::terms::{check_text, has_control_or};
 use crate::xml_name::QualifiedName;
-use expansion::Expansion;
+use expansion::{Expansion, character_reference};
 
 /// The supported internal subset: internal general entities whose
 /// replacement text is character data, possibly built from character
@@ -114,7 +114,7 @@ impl LocalEntities {
     }
 
     /// The replacement text of a predefined or declared entity.
-    pub(crate) fn resolve(&self, name: &str) -> Option<&str> {
+    fn resolve(&self, name: &str) -> Option<&str> {
         resolve_predefined_entity(name).or_else(|| self.values.get(name).map(String::as_str))
     }
 
@@ -156,7 +156,35 @@ impl LocalEntities {
     /// The normalized value of an attribute, expanding character, predefined
     /// and declared entities.
     pub(crate) fn normalize<'a>(&self, attr: &'a Attribute<'_>) -> Result<Cow<'a, str>, Error> {
-        Ok(attr.normalized_value_with(XmlVersion::Explicit1_0, 1, |name| self.resolve(name))?)
+        let mut rest: &str = &attr.value;
+        if self.values.is_empty() || !rest.contains('&') {
+            return Ok(attr.normalized_value(XmlVersion::Explicit1_0)?);
+        }
+        // Here and not in quick-xml, which reads a replacement text again: the
+        // references in these are resolved, so their `&` is a character.
+        let mut value = String::with_capacity(rest.len());
+        while let Some((before, after)) = rest.split_once('&') {
+            Self::push_spaced(&mut value, &before.replace("\r\n", "\n"));
+            let (reference, tail) = after
+                .split_once(';')
+                .ok_or(Error::Syntax("unterminated XML entity reference"))?;
+            if let Some(number) = reference.strip_prefix('#') {
+                value.push(character_reference(number)?);
+            } else {
+                let replacement = self
+                    .resolve(reference)
+                    .ok_or(Error::Syntax("undeclared XML entity"))?;
+                Self::push_spaced(&mut value, replacement);
+            }
+            rest = tail;
+        }
+        Self::push_spaced(&mut value, &rest.replace("\r\n", "\n"));
+        Ok(Cow::Owned(value))
+    }
+
+    /// Append `text` with a space for each tab and line end.
+    fn push_spaced(value: &mut String, text: &str) {
+        value.extend(text.chars().map(|c| if xml_space(c) { ' ' } else { c }));
     }
 
     /// The checked, normalized value of `attr`, borrowed when it holds

@@ -801,13 +801,14 @@ async fn canonical_output_obeys_the_literal_budget_before_emission() {
         NonZeroUsize::new(1024).unwrap(),
         NonZeroUsize::new(256).unwrap(),
     );
-    read_all(input.as_bytes(), &config).await.unwrap();
-    let result = read_first(
-        input.as_bytes(),
-        &config.with_xml_literals(XmlLiteralMode::ExclusiveCanonical),
-    )
-    .await;
-    assert!(matches!(result, Err(Error::LiteralLimit { limit: 256 })));
+    for mode in [
+        XmlLiteralMode::PreserveNamespaces,
+        XmlLiteralMode::ExclusiveCanonical,
+    ] {
+        let config = config.clone().with_xml_literals(mode);
+        let result = read_first(input.as_bytes(), &config).await;
+        assert!(matches!(result, Err(Error::LiteralLimit { limit: 256 })));
+    }
 }
 
 #[tokio::test]
