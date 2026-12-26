@@ -6,7 +6,6 @@ use std::pin::pin;
 
 use futures::StreamExt as _;
 
-use oxiri::Iri as RioIri;
 use rdf_reader_rdfxml::RdfxmlReader;
 use rdf_structural_model::Triple;
 use rdf_xml_codec::{MemoryBudget, RdfXmlReader};
@@ -92,7 +91,7 @@ impl<'a> Readers<'a> {
 
     /// `rio_xml` through its callback parser.
     pub fn rio(&self) -> usize {
-        let base = RioIri::parse(BASE.to_owned()).expect("valid base");
+        let base = BASE.parse().expect("valid base");
         let mut parser = rio_xml::RdfXmlParser::new(self.corpus.text(), Some(base));
         let mut count = 0_usize;
         parser

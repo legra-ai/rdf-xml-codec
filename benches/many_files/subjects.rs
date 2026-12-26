@@ -6,7 +6,6 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use iri_rfc3987::Iri;
-use oxiri::Iri as RioIri;
 use rdf_xml_codec::{Config, LengthHint, MemoryBudget, RdfXmlReader, ReaderBuffers};
 use rio_api::parser::TriplesParser as _;
 use tokio::fs::File;
@@ -157,7 +156,7 @@ impl Subject {
 
     /// Reads one document with `rio_xml`.
     pub fn rio(source: impl BufRead) -> usize {
-        let base = RioIri::parse(BASE.to_owned()).expect("valid base");
+        let base = BASE.parse().expect("valid base");
         let mut triples = 0;
         rio_xml::RdfXmlParser::new(source, Some(base))
             .parse_all(&mut |triple| {
