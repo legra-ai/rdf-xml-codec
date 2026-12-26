@@ -38,27 +38,18 @@ impl Base {
         }
     }
 
-    /// The IRI that `reference` means here.
+    /// The IRI that `reference` means here. An absolute IRI is kept as it is
+    /// written, dot segments included: RDF compares IRIs by their characters,
+    /// so another spelling would be another node.
     ///
     /// # Errors
     ///
     /// [`Error::RelativeIri`] for a relative reference when there is no base.
     pub(crate) fn resolve(&self, reference: &str) -> Result<Iri<String>, Error> {
-        let Ok(absolute) = Iri::parse(reference) else {
-            return self.resolve_relative(reference);
-        };
-        // An absolute IRI resolves to itself once its dot segments are
-        // removed; one without them is copied as parsed instead of rebuilt.
-        if memchr::memmem::find(reference.as_bytes(), b"/.").is_none() {
-            return Ok(absolute.to_owned());
+        match Iri::parse(reference) {
+            Ok(absolute) => Ok(absolute.to_owned()),
+            Err(_) => self.resolve_relative(reference),
         }
-        // Resolution takes nothing from the base of an absolute IRI, so the
-        // IRI can be its own, without the fragment that a base has not.
-        let own = reference.split_once('#').map_or(reference, |(own, _)| own);
-        Iri::parse(own)
-            .ok()
-            .and_then(|own| IriRef::parse(reference).ok()?.resolve_against(&own).ok())
-            .ok_or(Error::Syntax("IRI reference could not be resolved"))
     }
 
     fn resolve_relative(&self, reference: &str) -> Result<Iri<String>, Error> {

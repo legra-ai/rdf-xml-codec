@@ -87,7 +87,7 @@ async fn absolute_references_need_no_base() {
     );
     let triples = read(&text, without_base()).await.unwrap();
     assert_eq!(triples, read(&text, with_base()).await.unwrap());
-    assert!(triples[0].contains("path: \"/a/c\""), "{triples:?}");
+    assert!(triples[0].contains("path: \"/a/./b/../c\""), "{triples:?}");
 }
 
 #[tokio::test]
