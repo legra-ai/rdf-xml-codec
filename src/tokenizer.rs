@@ -5,6 +5,7 @@
 //! finds event boundaries across refills and checks well-formedness that
 //! spans events (matching end tags).
 
+mod doctype;
 mod input;
 mod open_names;
 mod scan;

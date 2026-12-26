@@ -2,8 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use iri_namespace::LocalGrammar;
 use quick_xml::escape::resolve_predefined_entity;
 
+use super::declarations::Declared;
+use super::push_spaced;
 use crate::Error;
 
 /// Deepest chain of entity references one replacement text may follow.
@@ -12,12 +15,39 @@ pub(super) const MAX_EXPANSION_DEPTH: usize = 16;
 /// Total bytes of all replacement texts of one document, after expansion.
 pub(super) const MAX_EXPANDED_BYTES: usize = 1024 * 1024;
 
+/// What a reference to a declared entity gives.
+#[derive(Clone)]
+pub(super) enum Entity {
+    Text(Replacement),
+    /// The text has markup, or a reference that is not one.
+    Markup,
+    /// The named entity, or one that its text refers to, is external.
+    External(String),
+    /// The text refers to an entity that is not declared.
+    Undeclared,
+}
+
+/// The text of an entity with every reference in it resolved.
+#[derive(Clone, Default)]
+pub(super) struct Replacement {
+    pub(super) text: String,
+    /// The text for an attribute, if that is another one: there, white space
+    /// becomes spaces unless a character reference gives it.
+    attribute: Option<String>,
+}
+
+impl Replacement {
+    pub(super) fn attribute(&self) -> &str {
+        self.attribute.as_deref().unwrap_or(&self.text)
+    }
+}
+
 /// Expands every declared literal value into its replacement text,
 /// memoizing each entity once and bounding depth and total size.
 pub(super) struct Expansion<'d> {
-    declared: &'d BTreeMap<&'d str, String>,
-    // bounded: total value bytes capped by `MAX_EXPANDED_BYTES`.
-    expanded: BTreeMap<String, String>,
+    declared: &'d BTreeMap<&'d str, Declared<'d>>,
+    // bounded: total text bytes capped by `MAX_EXPANDED_BYTES`.
+    expanded: BTreeMap<String, Entity>,
     // bounded: one entry per declared entity.
     depths: BTreeMap<&'d str, usize>,
     // bounded: at most `MAX_EXPANSION_DEPTH` names.
@@ -26,7 +56,7 @@ pub(super) struct Expansion<'d> {
 }
 
 impl<'d> Expansion<'d> {
-    pub(super) const fn new(declared: &'d BTreeMap<&'d str, String>) -> Self {
+    pub(super) const fn new(declared: &'d BTreeMap<&'d str, Declared<'d>>) -> Self {
         Self {
             declared,
             expanded: BTreeMap::new(),
@@ -36,16 +66,16 @@ impl<'d> Expansion<'d> {
         }
     }
 
-    /// The replacement text of every declared entity.
-    pub(super) fn expand_all(mut self) -> Result<BTreeMap<String, String>, Error> {
-        for name in self.declared.keys() {
-            self.entity(name)?;
+    /// Every declared entity.
+    pub(super) fn expand_all(mut self) -> Result<BTreeMap<String, Entity>, Error> {
+        for (name, declared) in self.declared {
+            self.entity(name, *declared)?;
         }
         Ok(self.expanded)
     }
 
     /// Expand `name` once; return the depth of its reference chain.
-    fn entity(&mut self, name: &'d str) -> Result<usize, Error> {
+    fn entity(&mut self, name: &'d str, declared: Declared<'d>) -> Result<usize, Error> {
         if let Some(&depth) = self.depths.get(name) {
             return Ok(depth);
         }
@@ -57,12 +87,11 @@ impl<'d> Expansion<'d> {
                 limit: MAX_EXPANSION_DEPTH,
             });
         }
-        let literal = self
-            .declared
-            .get(name)
-            .ok_or(Error::Syntax("undeclared XML entity"))?;
         self.active.push(name);
-        let (value, nested) = self.literal(literal)?;
+        let (entity, nested) = match declared {
+            Declared::Internal(literal) => self.replacement(&included(literal)?)?,
+            Declared::External => (Entity::External(name.to_owned()), 0),
+        };
         self.active.pop();
         let depth = nested + 1;
         if depth > MAX_EXPANSION_DEPTH {
@@ -70,52 +99,61 @@ impl<'d> Expansion<'d> {
                 limit: MAX_EXPANSION_DEPTH,
             });
         }
-        self.total = self.total.saturating_add(value.len());
-        Self::check_size(self.total)?;
-        self.expanded.insert(name.to_owned(), value);
+        if let Entity::Text(replacement) = &entity {
+            self.total = self.total.saturating_add(replacement.text.len());
+            Self::check_size(self.total)?;
+        }
+        self.expanded.insert(name.to_owned(), entity);
         self.depths.insert(name, depth);
         Ok(depth)
     }
 
-    /// Expand the references of one literal entity value; return the text
+    /// Resolve the references of a replacement text; return what it gives
     /// and the deepest chain of entity references it followed.
-    fn literal(&mut self, literal: &'d str) -> Result<(String, usize), Error> {
-        let mut value = String::new();
+    fn replacement(&mut self, source: &str) -> Result<(Entity, usize), Error> {
+        if source.contains('<') || source.contains("]]>") {
+            return Ok((Entity::Markup, 0));
+        }
+        let (mut text, mut attribute) = (String::new(), String::new());
         let mut depth = 0;
-        let mut rest = literal;
-        while let Some(start) = rest.find('&') {
-            value.push_str(&rest[..start]);
-            let (reference, tail) = rest[start + 1..]
-                .split_once(';')
-                .ok_or(Error::Syntax("unterminated XML entity reference"))?;
-            depth = depth.max(self.reference(reference, &mut value)?);
-            Self::check_size(self.total.saturating_add(value.len()))?;
+        let mut rest = source;
+        while let Some((before, after)) = rest.split_once('&') {
+            text.push_str(before);
+            push_spaced(&mut attribute, before);
+            let Some((reference, tail)) = after.split_once(';') else {
+                return Ok((Entity::Markup, depth));
+            };
+            if let Some(number) = reference.strip_prefix('#') {
+                let Ok(character) = character_reference(number) else {
+                    return Ok((Entity::Markup, depth));
+                };
+                text.push(character);
+                attribute.push(character);
+            } else if let Some(predefined) = resolve_predefined_entity(reference) {
+                text.push_str(predefined);
+                attribute.push_str(predefined);
+            } else if let Some((name, declared)) = self.declared.get_key_value(reference) {
+                depth = depth.max(self.entity(name, *declared)?);
+                match &self.expanded[reference] {
+                    Entity::Text(nested) => {
+                        text.push_str(&nested.text);
+                        attribute.push_str(nested.attribute());
+                    }
+                    unusable => return Ok((unusable.clone(), depth)),
+                }
+            } else if LocalGrammar::NcName.validate(reference).is_ok() {
+                return Ok((Entity::Undeclared, depth));
+            } else {
+                return Ok((Entity::Markup, depth));
+            }
+            Self::check_size(self.total.saturating_add(text.len()))?;
             rest = tail;
         }
-        value.push_str(rest);
-        Self::check_size(self.total.saturating_add(value.len()))?;
-        Ok((value, depth))
-    }
-
-    /// Append one reference's text; return its entity chain depth.
-    fn reference(&mut self, reference: &'d str, value: &mut String) -> Result<usize, Error> {
-        if let Some(number) = reference.strip_prefix('#') {
-            let character = character_reference(number)?;
-            if matches!(character, '<' | '&') {
-                return Err(Error::Unsupported(
-                    "XML entity replacement is not plain text",
-                ));
-            }
-            value.push(character);
-            Ok(0)
-        } else if let Some(predefined) = resolve_predefined_entity(reference) {
-            value.push_str(predefined);
-            Ok(0)
-        } else {
-            let depth = self.entity(reference)?;
-            value.push_str(&self.expanded[reference]);
-            Ok(depth)
-        }
+        text.push_str(rest);
+        push_spaced(&mut attribute, rest);
+        Self::check_size(self.total.saturating_add(text.len()))?;
+        let attribute = Some(attribute).filter(|attribute| *attribute != text);
+        Ok((Entity::Text(Replacement { text, attribute }), depth))
     }
 
     const fn check_size(bytes: usize) -> Result<(), Error> {
@@ -126,6 +164,33 @@ impl<'d> Expansion<'d> {
         }
         Ok(())
     }
+}
+
+/// The replacement text that the literal value of a declaration gives: its
+/// character references are resolved, its entity references stay (XML 1.0
+/// section 4.5).
+fn included(literal: &str) -> Result<String, Error> {
+    if literal.contains('%') {
+        return Err(Error::Syntax("percent sign in an XML entity value"));
+    }
+    let mut text = String::with_capacity(literal.len());
+    let mut rest = literal;
+    while let Some((before, after)) = rest.split_once('&') {
+        text.push_str(before);
+        let (reference, tail) = after
+            .split_once(';')
+            .ok_or(Error::Syntax("unterminated XML entity reference"))?;
+        if let Some(number) = reference.strip_prefix('#') {
+            text.push(character_reference(number)?);
+        } else if LocalGrammar::NcName.validate(reference).is_ok() {
+            text.extend(["&", reference, ";"]);
+        } else {
+            return Err(Error::Syntax("invalid XML entity reference"));
+        }
+        rest = tail;
+    }
+    text.push_str(rest);
+    Ok(text)
 }
 
 /// The character of a reference `&#number;`.

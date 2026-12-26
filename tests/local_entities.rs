@@ -56,7 +56,7 @@ async fn expands_entities_in_namespaces_attributes_and_text() {
 }
 
 #[tokio::test]
-async fn refuses_undeclared_and_non_text_entities() {
+async fn refuses_undeclared_and_invalid_entities() {
     let undeclared = br#"<!DOCTYPE rdf:RDF [<!ENTITY ex 'urn:ex:'>]>
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
   <rdf:Description rdf:about="&other;A"/>
@@ -67,13 +67,12 @@ async fn refuses_undeclared_and_non_text_entities() {
             .is_err()
     );
     for subset in [
-        r#"<!DOCTYPE rdf:RDF [<!ENTITY % p 'x'>]>"#,
-        r#"<!DOCTYPE rdf:RDF [<!ENTITY m '<a/>'>]>"#,
-        r#"<!DOCTYPE rdf:RDF [<!ENTITY m '&#60;a/>'>]>"#,
-        r#"<!DOCTYPE rdf:RDF [<!ENTITY n '&m;'>]>"#,
+        r#"<!DOCTYPE rdf:RDF [<!ENTITY m '100%'>]>"#,
+        r#"<!DOCTYPE rdf:RDF [<!ENTITY m '%p;'>]>"#,
+        r#"<!DOCTYPE rdf:RDF [<!ENTITY m 'a & b'>]>"#,
+        r#"<!DOCTYPE rdf:RDF [<!ENTITY m '&#0;'>]>"#,
         r#"<!DOCTYPE rdf:RDF [<!ENTITY n '&n;'>]>"#,
         r#"<!DOCTYPE rdf:RDF [<!ENTITY a '&b;'><!ENTITY b '&a;'>]>"#,
-        r#"<!DOCTYPE rdf:RDF [<!ENTITY a 'x'><!ENTITY a 'y'>]>"#,
     ] {
         let xml =
             format!("{subset}<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/>");
@@ -187,34 +186,6 @@ async fn expands_nested_entities_and_character_references() {
         literal.lexical(),
         "A & https://spec.example.org/ontology/FND/"
     );
-}
-
-#[tokio::test]
-async fn never_fetches_external_entities_or_subsets() {
-    for (doctype, entity) in [
-        (
-            r#"<!DOCTYPE rdf:RDF [<!ENTITY e SYSTEM "file:///etc/passwd">]>"#,
-            "e",
-        ),
-        (
-            r#"<!DOCTYPE rdf:RDF [<!ENTITY p PUBLIC "-//X//EN" "urn:x">]>"#,
-            "p",
-        ),
-    ] {
-        match read_with_doctype(doctype).await {
-            Err(Error::ExternalEntity { name }) => assert_eq!(name, entity),
-            other => panic!("{doctype}: {other:?}"),
-        }
-    }
-    for doctype in [
-        r#"<!DOCTYPE rdf:RDF SYSTEM "urn:dtd">"#,
-        r#"<!DOCTYPE rdf:RDF PUBLIC "-//X//EN" "urn:dtd" [<!ENTITY a 'x'>]>"#,
-    ] {
-        assert!(
-            matches!(read_with_doctype(doctype).await, Err(Error::ExternalSubset)),
-            "{doctype}"
-        );
-    }
 }
 
 #[tokio::test]

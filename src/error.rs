@@ -27,9 +27,13 @@ pub enum Error {
     DepthLimit { limit: usize },
     #[error("RDF/XML triple terms nest deeper than {limit}")]
     TripleTermLimit { limit: usize },
-    #[error("external XML entity {name} is never fetched")]
+    /// The document uses an entity that is not in it.
+    #[error("XML entity {name} is external, and nothing external is ever fetched")]
     ExternalEntity { name: String },
-    #[error("external XML DTD subset is never fetched")]
+    /// The document uses an entity that it does not declare itself. Its
+    /// DOCTYPE names an external DTD or refers to a parameter entity, which
+    /// may declare it.
+    #[error("undeclared XML entity: the external DTD and parameter entities were not read")]
     ExternalSubset,
     #[error("XML entity references nest deeper than {limit}")]
     EntityDepthLimit { limit: usize },

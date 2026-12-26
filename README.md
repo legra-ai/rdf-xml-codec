@@ -24,22 +24,30 @@ uses it as the subject of the contained properties. With
 `rdf:parseType="Collection"`, the reader emits lists in node order and
 retains one tail cell per open list.
 
-A `<!DOCTYPE>` before the document element may declare internal general
-entities (`<!ENTITY owl "http://www.w3.org/2002/07/owl#">`), as OWL
+A `<!DOCTYPE>` before the document element may declare entities
+(`<!ENTITY owl "http://www.w3.org/2002/07/owl#">`), as OWL
 RDF/XML documents commonly do. Their references expand in namespace
-declarations, attribute values and property text. Entity values may use
-character references and references to other internal entities. Nothing
-external is ever fetched: external subsets (`Error::ExternalSubset`) and
-`SYSTEM`/`PUBLIC` entities (`Error::ExternalEntity`) are refused. Expansion
-is bounded by fixed limits: reference chains deeper than 16
+declarations, attribute values, property text and XML literals. Nothing
+external is ever fetched. The declarations count as XML 1.0 says:
+
+| In the DOCTYPE | What the reader does |
+|---|---|
+| Entity with text | expands it, with the references in it; the first declaration of a name counts |
+| Entity with markup in its text | refuses a reference to it |
+| External entity | refuses a reference to it (`Error::ExternalEntity`) |
+| External DTD (`SYSTEM`, `PUBLIC`) | does not read it, so its attribute defaults are not applied; a reference to an entity that the document does not declare itself is `Error::ExternalSubset` |
+| Parameter entity | does not read it; entity declarations after a reference to it (`%x;`) do not count, unless the document is `standalone="yes"`, and a default or a type of an attribute after it is refused |
+| `<!ATTLIST>` | adds the defaults to the elements, and normalizes the spaces of attributes that are not `CDATA` |
+| `<!ELEMENT>`, `<!NOTATION>`, comments, processing instructions | passes them; it does not validate |
+
+Expansion is bounded by fixed limits: reference chains deeper than 16
 (`Error::EntityDepthLimit`) and more than 1 MiB of expanded replacement
-text per document (`Error::EntityExpansionLimit`) are refused, which stops
-exponential expansion attacks. References may add 8 MiB to a document, plus 32
+text or attribute defaults per document (`Error::EntityExpansionLimit`) are refused, which stops
+exponential expansion attacks. References and attribute defaults may add 8 MiB to a document, plus 32
 bytes for each byte read so far; a document that grows more is refused with the
 same error, so a small file cannot become gigabytes. The expanded attribute bytes of one start
-tag also count against the XML event budget before expansion. Parameter
-entities, recursive references, markup in replacement text and
-redeclarations are refused.
+tag, with its defaults, also count against the XML event budget before expansion. Entities
+that refer to themselves are refused.
 
 The reader serializes `rdf:parseType="Literal"` and unrecognized parseType values as bounded `rdf:XMLLiteral` lexical forms with in-scope namespace bindings. This follows
 the namespace-preserving serialization in the [RDF 1.1 syntax guidance](https://www.w3.org/TR/rdf11-xml/#parseTypeLiteralPropertyElt).
