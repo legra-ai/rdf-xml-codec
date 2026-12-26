@@ -30,6 +30,7 @@ mod form1;
 mod frame;
 mod language_contexts;
 mod local_entities;
+mod ordinal;
 mod property_stack;
 mod reader;
 mod scopes;
@@ -51,6 +52,7 @@ pub use error::Error;
 #[cfg(feature = "document-writer")]
 pub use form1::{Form1Error, Form1StartComments, Form1Writer};
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
+pub use ordinal::NodeOrdinal;
 pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};
 pub use reader::{LentTriple, Omissions, RdfXmlReader};
 pub use view::{

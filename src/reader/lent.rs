@@ -3,6 +3,7 @@
 use borrow_or_share::Bos;
 use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatatypeOrigin, Triple};
 
+use crate::NodeOrdinal;
 use crate::document::Document;
 use crate::terms::blank_origin;
 
@@ -32,6 +33,12 @@ impl<'a> LentTriple<'a> {
     #[must_use]
     pub const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
         self.document.datatype_origin()
+    }
+
+    /// Which top-level node element of the document the triple came from.
+    #[must_use]
+    pub const fn node_ordinal(&self) -> NodeOrdinal {
+        self.document.node_ordinal()
     }
 
     /// Whether the document labelled `blank`, a node of this triple, or its

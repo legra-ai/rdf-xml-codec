@@ -187,6 +187,7 @@ impl Document {
                 collection.head.get_or_insert_with(|| cell.clone());
                 collection.tail = Some(cell);
             }
+            None | Some(Frame::Root(_)) => self.top_nodes += 1,
             _ => {}
         }
         self.saw_node(&subject, has_statements);

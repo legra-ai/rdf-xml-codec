@@ -1,5 +1,5 @@
 //! What the reader tells about the document beside its triples: the origin
-//! of blank nodes and the place of an error.
+//! of blank nodes, the place of a triple and that of an error.
 
 use std::io;
 use std::num::NonZeroUsize;
@@ -177,4 +177,83 @@ async fn a_failed_source_has_no_position() {
     let mut reader = RdfXmlReader::new(source, config());
     assert!(matches!(reader.next_triple().await, Err(Error::Io(_))));
     assert_eq!(reader.error_position(), None);
+}
+
+/// The place of every triple with its node ordinal, the same for every
+/// division into reads, and the place after the last triple.
+async fn places(text: &str) -> (Vec<(DocumentPosition, u64)>, DocumentPosition) {
+    let mut found = None;
+    for budget in [Config::MINIMUM_MEMORY_BUDGET.bytes(), 1 << 16] {
+        for size in [1, 7, 64, 509, usize::MAX] {
+            let source = Pieces {
+                rest: text.as_bytes(),
+                size,
+                fail: false,
+            };
+            let config = config()
+                .with_memory_budget(MemoryBudget::new(budget))
+                .unwrap();
+            let mut reader = RdfXmlReader::new(source, config);
+            assert_eq!(reader.position(), DocumentPosition::START);
+            let mut triples = Vec::new();
+            while let Some(lent) = reader.lend_triple().await.expect(text) {
+                let ordinal = lent.node_ordinal();
+                assert_eq!(reader.node_ordinal(), ordinal);
+                triples.push((reader.position(), ordinal.get()));
+            }
+            let this = (triples, reader.position());
+            let first = found.get_or_insert_with(|| this.clone());
+            assert_eq!(*first, this, "budget {budget}, reads of {size}: {text}");
+        }
+    }
+    found.unwrap()
+}
+
+#[tokio::test]
+async fn a_triple_has_the_place_and_the_node_it_came_from() {
+    // Every `§` is a triple, with the number of its node element.
+    for body in [
+        "<r:Description r:about=\"urn:s\">\n<e:p>2026\n-02-30§0</e:p>\n</r:Description>",
+        "§0<e:T r:about=\"urn:s\">\n §0<e:p r:resource=\"urn:o\"/>\n</e:T>\n\n §1<e:T/>",
+        "§0§0<r:Description e:p=\"1\"\n e:q=\"2\"/><r:Description/>\n §2<e:T/>",
+        "<r:Description r:about=\"urn:a\"><e:p>\n<r:Description>\n<e:q>1§0</e:q>\n\
+         </r:Description>§0</e:p>\n<e:p>2§0</e:p></r:Description>\n\
+         <r:Description><e:p>\n<r:Description><e:q>1§1</e:q></r:Description>\n§1</e:p>\
+         </r:Description>",
+        "<r:Description>\n§0<e:p r:parseType=\"Resource\">\n<e:q>1§0</e:q></e:p></r:Description>",
+    ] {
+        for fill in [0, 1, 90] {
+            let filler = "<r:Description r:about=\"urn:s\">\r\n<e:p>é\n&amp;§</e:p> <!-- a\nb --></r:Description>\n";
+            let mut text = format!("\u{feff}{OPEN}");
+            let mut expected = Vec::new();
+            for number in 0..fill {
+                let (before, after) = filler.split_once('§').unwrap();
+                text.push_str(before);
+                expected.push((DocumentPosition::START.after(text.as_bytes()), number));
+                text.push_str(after);
+            }
+            let mut parts = body.split('§');
+            text.push_str(parts.next().unwrap());
+            for part in parts {
+                let (number, rest) = part.split_at(1);
+                let number: u64 = number.parse().unwrap();
+                expected.push((
+                    DocumentPosition::START.after(text.as_bytes()),
+                    fill + number,
+                ));
+                text.push_str(rest);
+            }
+            text.push_str("\n</r:RDF>\n");
+            let end = DocumentPosition::START.after(text.as_bytes());
+            assert_eq!(places(&text).await, (expected, end), "{body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_document_that_is_one_node_has_one_ordinal() {
+    let text = "<e:T xmlns:e=\"urn:e:\">\n<e:p><e:T/></e:p><e:p>1</e:p></e:T>";
+    let (triples, _) = places(text).await;
+    assert_eq!(triples.len(), 4);
+    assert!(triples.iter().all(|(_, ordinal)| *ordinal == 0));
 }
