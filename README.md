@@ -223,7 +223,9 @@ blank nodes nested where they are used.
 - `RdfXmlReader::declared_prefixes` lists the namespace prefixes of the document,
   each with its first binding, for a caller that writes them again. Ask for it
   with `Config::with_declared_prefixes`, which also sets how many bytes they may
-  take.
+  take. `RdfXmlReader::prefix_declarations` lists every distinct pair of prefix
+  and namespace instead, so also the later namespaces of a prefix that the
+  document binds again.
 - `RdfXmlReader::error_position` is the byte offset and line of the XML event at
   which reading failed. It does not depend on how the input was divided into
   reads.

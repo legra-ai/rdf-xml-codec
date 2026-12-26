@@ -157,6 +157,14 @@ impl NamespaceScopes {
     /// The first binding of every prefix so far, in document order; none
     /// unless the caller asked for them.
     pub(crate) fn declared(&self) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
+        self.declared.iter().flat_map(DeclaredPrefixes::first)
+    }
+
+    /// Every distinct binding of a prefix so far, in document order; none
+    /// unless the caller asked for them.
+    pub(crate) fn every_declared(
+        &self,
+    ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
         self.declared.iter().flat_map(DeclaredPrefixes::iter)
     }
 

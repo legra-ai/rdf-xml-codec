@@ -141,6 +141,13 @@ impl Document {
         self.scopes.declared()
     }
 
+    /// Every distinct binding of a prefix so far, when the caller asked.
+    pub(crate) fn prefix_declarations(
+        &self,
+    ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
+        self.scopes.every_declared()
+    }
+
     /// Apply one XML event, scheduling the triples it completes.
     pub(crate) fn handle(&mut self, event: Event<'_>) -> Result<Progress, Error> {
         if let Event::Start(element) = &event {

@@ -118,11 +118,14 @@ impl Config {
     }
 
     /// Keep the prefixes that the document declares, in at most
-    /// `max_prefix_bytes`, for [`RdfXmlReader::declared_prefixes`]. A
-    /// document that declares more is refused with
-    /// [`Error::PrefixLimit`]. By default none are kept.
+    /// `max_prefix_bytes`, for [`RdfXmlReader::declared_prefixes`] and
+    /// [`RdfXmlReader::prefix_declarations`]. Every distinct namespace of a
+    /// prefix counts, a repeated declaration does not. A document that
+    /// declares more is refused with [`Error::PrefixLimit`]. By default none
+    /// are kept.
     ///
     /// [`RdfXmlReader::declared_prefixes`]: crate::RdfXmlReader::declared_prefixes
+    /// [`RdfXmlReader::prefix_declarations`]: crate::RdfXmlReader::prefix_declarations
     /// [`Error::PrefixLimit`]: crate::Error::PrefixLimit
     pub const fn with_declared_prefixes(mut self, max_prefix_bytes: NonZeroUsize) -> Self {
         self.max_prefix_bytes = Some(max_prefix_bytes);

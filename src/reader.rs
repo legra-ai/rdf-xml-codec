@@ -141,8 +141,8 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     /// The prefixes that the document has declared so far, in document
     /// order, each with the namespace it was bound to first.
     ///
-    /// A document may bind a prefix again on an inner element; later
-    /// bindings are not reported. The empty label is the default namespace.
+    /// A document may bind a prefix again on another element; later bindings
+    /// are left to [`Self::prefix_declarations`]. The empty label is the default namespace.
     /// The predeclared `xml` prefix is left out. Nothing is reported unless
     /// [`Config::with_declared_prefixes`] asked for it, and the list is
     /// complete once the reader has returned its last triple.
@@ -150,6 +150,23 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         &self,
     ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
         self.document.declared_prefixes()
+    }
+
+    /// Every distinct pair of a prefix and a namespace that the document has
+    /// declared so far, in the order of first declaration.
+    ///
+    /// A prefix that a later element binds to another namespace is reported
+    /// with each of them; a pair declared again is not repeated. Namespaces
+    /// are compared as written, after entity expansion, and a prefix counts
+    /// whether or not a name uses it. The empty label is the default
+    /// namespace; `xmlns=""` declares none. As with
+    /// [`Self::declared_prefixes`], the predeclared `xml` prefix is left out,
+    /// [`Config::with_declared_prefixes`] has to ask for the prefixes, and
+    /// the list is complete once the reader has returned its last triple.
+    pub fn prefix_declarations(
+        &self,
+    ) -> impl Iterator<Item = (&PrefixLabel<String>, &IriRef<String>)> {
+        self.document.prefix_declarations()
     }
 
     /// Where the document could not be read further: the byte offset and
