@@ -139,7 +139,8 @@ async fn print_triples(source: impl AsyncRead + Unpin) -> Result<(), Error> {
 }
 ```
 
-When the base IRI is not known, use `Config::without_base`. A relative
+An absolute IRI is kept as written, also when it has dot segments: RDF compares
+IRIs by their characters. When the base IRI is not known, use `Config::without_base`. A relative
 reference is then refused with `Error::RelativeIri`, which has the reference,
 unless the document sets `xml:base` around it.
 
