@@ -4,6 +4,8 @@ mod attribute_lists;
 mod cursor;
 mod declarations;
 mod expansion;
+#[cfg(test)]
+mod tests;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -75,7 +77,9 @@ impl LocalEntities {
         match self.entities.get(name) {
             Some(Entity::Text(replacement)) => Ok(replacement),
             Some(Entity::Markup) => Err(Error::Unsupported("XML entity with markup in its text")),
-            Some(Entity::External(name)) => Err(Error::ExternalEntity { name: name.clone() }),
+            Some(Entity::External(name)) => Err(Error::ExternalEntity {
+                name: name.to_string(),
+            }),
             Some(Entity::Undeclared) | None => Err(self.undeclared()),
         }
     }

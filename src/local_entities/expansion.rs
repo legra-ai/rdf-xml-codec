@@ -1,6 +1,7 @@
 //! Bounded expansion of entity references inside entity values.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use iri_namespace::LocalGrammar;
 use quick_xml::escape::resolve_predefined_entity;
@@ -21,8 +22,9 @@ pub(super) enum Entity {
     Text(Replacement),
     /// The text has markup, or a reference that is not one.
     Markup,
-    /// The named entity, or one that its text refers to, is external.
-    External(String),
+    /// The named entity, or one that its text refers to, is external. All
+    /// entities that refer to one share its name.
+    External(Arc<str>),
     /// The text refers to an entity that is not declared.
     Undeclared,
 }
@@ -52,6 +54,8 @@ pub(super) struct Expansion<'d> {
     depths: BTreeMap<&'d str, usize>,
     // bounded: at most `MAX_EXPANSION_DEPTH` names.
     active: Vec<&'d str>,
+    /// The bytes of text made so far, also of a text that is given up when it
+    /// turns out to refer to an entity without one.
     total: usize,
 }
 
@@ -90,7 +94,7 @@ impl<'d> Expansion<'d> {
         self.active.push(name);
         let (entity, nested) = match declared {
             Declared::Internal(literal) => self.replacement(&included(literal)?)?,
-            Declared::External => (Entity::External(name.to_owned()), 0),
+            Declared::External => (Entity::External(name.into()), 0),
         };
         self.active.pop();
         let depth = nested + 1;
@@ -98,10 +102,6 @@ impl<'d> Expansion<'d> {
             return Err(Error::EntityDepthLimit {
                 limit: MAX_EXPANSION_DEPTH,
             });
-        }
-        if let Entity::Text(replacement) = &entity {
-            self.total = self.total.saturating_add(replacement.text.len());
-            Self::check_size(self.total)?;
         }
         self.expanded.insert(name.to_owned(), entity);
         self.depths.insert(name, depth);
@@ -118,6 +118,7 @@ impl<'d> Expansion<'d> {
         let mut depth = 0;
         let mut rest = source;
         while let Some((before, after)) = rest.split_once('&') {
+            self.charge(before.len())?;
             text.push_str(before);
             push_spaced(&mut attribute, before);
             let Some((reference, tail)) = after.split_once(';') else {
@@ -127,15 +128,18 @@ impl<'d> Expansion<'d> {
                 let Ok(character) = character_reference(number) else {
                     return Ok((Entity::Markup, depth));
                 };
+                self.charge(character.len_utf8())?;
                 text.push(character);
                 attribute.push(character);
             } else if let Some(predefined) = resolve_predefined_entity(reference) {
+                self.charge(predefined.len())?;
                 text.push_str(predefined);
                 attribute.push_str(predefined);
             } else if let Some((name, declared)) = self.declared.get_key_value(reference) {
                 depth = depth.max(self.entity(name, *declared)?);
                 match &self.expanded[reference] {
                     Entity::Text(nested) => {
+                        self.total = Self::sum(self.total, nested.text.len())?;
                         text.push_str(&nested.text);
                         attribute.push_str(nested.attribute());
                     }
@@ -146,23 +150,29 @@ impl<'d> Expansion<'d> {
             } else {
                 return Ok((Entity::Markup, depth));
             }
-            Self::check_size(self.total.saturating_add(text.len()))?;
             rest = tail;
         }
+        self.charge(rest.len())?;
         text.push_str(rest);
         push_spaced(&mut attribute, rest);
-        Self::check_size(self.total.saturating_add(text.len()))?;
         let attribute = Some(attribute).filter(|attribute| *attribute != text);
         Ok((Entity::Text(Replacement { text, attribute }), depth))
     }
 
-    const fn check_size(bytes: usize) -> Result<(), Error> {
-        if bytes > MAX_EXPANDED_BYTES {
+    /// Count `bytes` of text before they are made.
+    fn charge(&mut self, bytes: usize) -> Result<(), Error> {
+        self.total = Self::sum(self.total, bytes)?;
+        Ok(())
+    }
+
+    const fn sum(total: usize, bytes: usize) -> Result<usize, Error> {
+        let sum = total.saturating_add(bytes);
+        if sum > MAX_EXPANDED_BYTES {
             return Err(Error::EntityExpansionLimit {
                 limit: MAX_EXPANDED_BYTES,
             });
         }
-        Ok(())
+        Ok(sum)
     }
 }
 
