@@ -1,8 +1,8 @@
 //! Element and attribute names of the writer's RDF/XML vocabulary.
 
 use iri_namespace::{
-    Abbreviation, LocalGrammar, NameSyntax, PrefixLabel, PrefixMap, PrefixSyntax, QNameSplit,
-    RedeclarationPolicy,
+    Abbreviator, IriForm, IriPlace, LocalGrammar, NameSyntax, PrefixLabel, PrefixMap, PrefixSyntax,
+    QNameSplit, RedeclarationPolicy,
 };
 use iri_rfc3987::Iri;
 
@@ -132,6 +132,12 @@ impl Names {
         }
     }
 
+    /// An abbreviator with the declared prefixes. It is not a field, as a
+    /// name borrows its prefix from `self` while the next one is looked up.
+    pub(super) fn abbreviator(&self) -> Abbreviator {
+        Abbreviator::new(self.declared.clone(), NameSyntax::RdfXml)
+    }
+
     /// The bindings of `prefixes` that the document element can declare.
     fn declarable(prefixes: &PrefixMap) -> PrefixMap {
         // bounded: a subset of the caller's own map.
@@ -159,13 +165,17 @@ impl Names {
     }
 
     /// The property element name of `predicate`.
-    pub(super) fn property<'a>(&'a self, predicate: &'a str) -> Result<XmlQName<'a>, WriteError> {
+    pub(super) fn property<'a>(
+        &'a self,
+        predicate: &'a str,
+        abbreviator: &mut Abbreviator,
+    ) -> Result<XmlQName<'a>, WriteError> {
         if let Some(local) = predicate.strip_prefix(RDF)
             && (matches!(local, "li" | "Description") || reserved_rdf_name(local, self.syntax))
         {
             return Err(WriteError::Unsupported("reserved RDF predicate name"));
         }
-        self.qname(predicate)
+        self.qname(predicate, IriPlace::Predicate, abbreviator)
             .ok_or_else(|| WriteError::UnwritablePredicate {
                 predicate: predicate.to_owned(),
             })
@@ -173,7 +183,12 @@ impl Names {
 
     /// The name of `iri` under a declared prefix, or split for the writer
     /// to bind; `None` when no XML name expands to it.
-    pub(super) fn qname<'a>(&'a self, iri: &'a str) -> Option<XmlQName<'a>> {
+    fn qname<'a>(
+        &'a self,
+        iri: &'a str,
+        place: IriPlace,
+        abbreviator: &mut Abbreviator,
+    ) -> Option<XmlQName<'a>> {
         let own = [
             ("rdf", Some(RDF)),
             ("its", (self.syntax == Syntax::Rdf12).then_some(ITS)),
@@ -186,13 +201,13 @@ impl Names {
             }
         }
         if !self.declared.is_empty()
-            && let Abbreviation::Prefixed { prefix, local } =
-                self.declared.abbreviate_str(iri, NameSyntax::RdfXml)
+            && let IriForm::Prefixed(name) = abbreviator.abbreviate(iri, place)
+            && let Some(binding) = self.declared.get(name.prefix())
         {
             return Some(XmlQName::Declared {
-                prefix: prefix.as_str(),
+                prefix: binding.label().as_str(),
                 // An NCName has no escapes, so the local name ends the IRI.
-                local: &iri[iri.len() - local.as_str().len()..],
+                local: &iri[iri.len() - name.local().as_str().len()..],
             });
         }
         QNameSplit::of(iri)
@@ -205,7 +220,11 @@ impl Names {
 
     /// The name of a type written as a typed node element: never a name of
     /// the RDF/XML syntax.
-    pub(super) fn node_type<'a>(&'a self, iri: &'a str) -> Option<XmlQName<'a>> {
-        self.qname(iri)?.ordinary()
+    pub(super) fn node_type<'a>(
+        &'a self,
+        iri: &'a str,
+        abbreviator: &mut Abbreviator,
+    ) -> Option<XmlQName<'a>> {
+        self.qname(iri, IriPlace::Object, abbreviator)?.ordinary()
     }
 }

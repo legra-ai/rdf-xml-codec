@@ -1,5 +1,7 @@
 //! Rendering one statement into the fragment, against the open node.
 
+use iri_namespace::Abbreviator;
+
 use super::WriteError;
 use super::fragment::{Escape, Fragment};
 use super::names::{Names, XmlQName};
@@ -67,6 +69,7 @@ impl<'a> ElementName<'a> {
 pub(super) struct Renderer<'w> {
     fragment: &'w mut Fragment,
     names: &'w Names,
+    abbreviator: &'w mut Abbreviator,
     rdf12: bool,
     nesting: usize,
 }
@@ -75,12 +78,14 @@ impl<'w> Renderer<'w> {
     pub(super) const fn new(
         fragment: &'w mut Fragment,
         names: &'w Names,
+        abbreviator: &'w mut Abbreviator,
         rdf12: bool,
         nesting: usize,
     ) -> Self {
         Self {
             fragment,
             names,
+            abbreviator,
             rdf12,
             nesting,
         }
@@ -97,7 +102,7 @@ impl<'w> Renderer<'w> {
     {
         let predicate = triple.predicate.as_str();
         self.fragment.ensure(predicate.len())?;
-        let property = self.names.property(predicate)?;
+        let property = self.names.property(predicate, self.abbreviator)?;
         let attribute = Self::attribute_name(&triple.object, property);
         if node.holds(triple.subject) {
             if let Some(name) = attribute.filter(|name| node.accepts_attribute(*name)) {
@@ -115,7 +120,7 @@ impl<'w> Renderer<'w> {
         }
         let typed = match &triple.object {
             ObjectView::Iri(object) if predicate == RDF_TYPE => {
-                self.names.node_type(object.as_str())
+                self.names.node_type(object.as_str(), self.abbreviator)
             }
             _ => None,
         };
@@ -191,7 +196,7 @@ impl<'w> Renderer<'w> {
         node_namespace: Option<&str>,
     ) -> Result<String, WriteError> {
         self.fragment.ensure(predicate.as_str().len())?;
-        let property = self.names.property(predicate.as_str())?;
+        let property = self.names.property(predicate.as_str(), self.abbreviator)?;
         let name = ElementName::of(property, &self.names.node_prefix, node_namespace);
         self.fragment.put("<")?;
         name.put(self.fragment)?;
@@ -213,7 +218,7 @@ impl<'w> Renderer<'w> {
         depth: usize,
     ) -> Result<(), WriteError> {
         self.fragment.ensure(predicate.as_str().len())?;
-        let property = self.names.property(predicate.as_str())?;
+        let property = self.names.property(predicate.as_str(), self.abbreviator)?;
         self.property(property, object, node_namespace, depth)
     }
 
@@ -348,7 +353,7 @@ impl<'w> Renderer<'w> {
     fn triple_term(&mut self, triple: &TripleView<'_>, depth: usize) -> Result<(), WriteError> {
         let predicate = triple.predicate.as_str();
         self.fragment.ensure(predicate.len())?;
-        let property = self.names.property(predicate)?;
+        let property = self.names.property(predicate, self.abbreviator)?;
         self.fragment.put("<")?;
         self.fragment.put(&self.names.description)?;
         self.subject(triple.subject)?;
