@@ -1,12 +1,19 @@
 //! Terminal reader failures.
 
+use std::sync::Arc;
+
+use xml_input::{DoctypeError, EncodingError, ReadError};
+
 /// A terminal read failure.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("XML parsing failed: {0}")]
     Xml(#[from] quick_xml::Error),
+    /// The characters of the document cannot be read.
+    #[error("{0}")]
+    Encoding(#[from] EncodingError),
     #[error("RDF/XML input I/O failed: {0}")]
-    Io(std::sync::Arc<std::io::Error>),
+    Io(Arc<std::io::Error>),
     #[error("document exceeds the {limit}-byte input budget")]
     InputLimit { limit: usize },
     #[error("resolved rdf:ID values exceed the {limit}-byte document state budget")]
@@ -60,8 +67,45 @@ pub enum Error {
 }
 
 impl Error {
+    /// Whether the error is about the document as a whole: its encoding is not
+    /// one that can be read, however much of it was read to see that.
+    pub(crate) const fn is_at_start(&self) -> bool {
+        matches!(
+            self,
+            Self::Encoding(
+                EncodingError::Unsupported { .. }
+                    | EncodingError::Contradiction { .. }
+                    | EncodingError::NoByteOrderMark
+                    | EncodingError::DeclarationLimit { .. }
+            )
+        )
+    }
+
     /// Whether the error is about the document, not about reading it.
     pub(crate) const fn is_in_document(&self) -> bool {
         !matches!(self, Self::Io(_) | Self::Interrupted | Self::Failed)
+    }
+}
+
+impl From<ReadError> for Error {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::Io(error) => Self::Io(Arc::new(error)),
+            ReadError::Encoding(error) => Self::Encoding(error),
+        }
+    }
+}
+
+impl From<DoctypeError> for Error {
+    fn from(error: DoctypeError) -> Self {
+        match error {
+            DoctypeError::Syntax(message) => Self::Syntax(message),
+            DoctypeError::Unsupported(message) => Self::Unsupported(message),
+            DoctypeError::ExternalEntity { name } => Self::ExternalEntity { name },
+            DoctypeError::ExternalSubset => Self::ExternalSubset,
+            DoctypeError::DepthLimit { limit } => Self::EntityDepthLimit { limit },
+            DoctypeError::ExpansionLimit { limit } => Self::EntityExpansionLimit { limit },
+            DoctypeError::TagLimit { limit } => Self::EventLimit { limit },
+        }
     }
 }

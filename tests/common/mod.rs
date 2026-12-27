@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod encodings;
+
 use rdf_structural_model::Triple;
 use rdf_xml_codec::{Config, Error, RdfXmlReader};
 use tokio::io::AsyncRead;

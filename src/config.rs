@@ -6,6 +6,8 @@ use iri_rfc3987::Iri;
 
 use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 
+use xml_input::CharacterEncoding;
+
 use crate::budget::MemoryPlan;
 use crate::emission::MAX_TRIPLE_TERMS;
 
@@ -22,6 +24,10 @@ pub enum Syntax {
 /// Both modes write text, attribute values, comments and processing
 /// instructions as canonical XML does: `&#x41;` is `A`, a CDATA section is
 /// escaped text, and a carriage return from a reference is `&#xD;`.
+///
+/// A namespace name may be an IRI with characters outside ASCII. Both modes
+/// keep it as it is, but a reasoner may report such a literal as ill-typed,
+/// because the value space of `rdf:XMLLiteral` admits URI references only.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum XmlLiteralMode {
     /// Serialize the fragment with its inherited namespace bindings, and keep
@@ -46,6 +52,7 @@ pub struct Config {
     pub(crate) max_prefix_bytes: Option<NonZeroUsize>,
     pub(crate) syntax: Syntax,
     pub(crate) xml_literals: XmlLiteralMode,
+    pub(crate) encoding: Option<CharacterEncoding>,
     memory: MemoryPlan,
     length_hint: Option<LengthHint>,
 }
@@ -81,6 +88,7 @@ impl Config {
             max_prefix_bytes: None,
             syntax: Syntax::Rdf12,
             xml_literals: XmlLiteralMode::PreserveNamespaces,
+            encoding: None,
             memory: MemoryPlan::DEFAULT_PLAN,
             length_hint: None,
         }
@@ -89,6 +97,15 @@ impl Config {
     /// Select the grammar. By default RDF 1.2 extension rules apply.
     pub const fn with_syntax(mut self, syntax: Syntax) -> Self {
         self.syntax = syntax;
+        self
+    }
+
+    /// Read the document in `encoding`, which the caller knows from outside
+    /// it, such as from an HTTP `Content-Type`. By RFC 7303 a byte order mark
+    /// outranks it, and it outranks the name in the XML declaration, which is
+    /// then not looked at.
+    pub const fn with_encoding(mut self, encoding: CharacterEncoding) -> Self {
+        self.encoding = Some(encoding);
         self
     }
 

@@ -8,8 +8,8 @@ when the caller pulls and no completed triple is pending, reads ahead at most
 one input buffer (4 KiB by default, see [Memory](#memory)), and requires a
 document byte budget. Separate configurable XML event and
 decoded literal limits default to 128 KiB and 1 MiB. The configurable XML
-element depth limit defaults to 64. The reader supports UTF-8 XML 1.0
-documents with an `rdf:RDF` wrapper or one standalone node. It
+element depth limit defaults to 64. The reader supports XML 1.0
+documents, in UTF-8 and [other encodings](#encodings), with an `rdf:RDF` wrapper or one standalone node. It
 supports identified and anonymous nodes, typed nodes in the RDF namespace
 and other namespaces,
 `rdf:resource` and `rdf:nodeID` objects, lexical literals, and inherited
@@ -62,6 +62,9 @@ to parse-type content and can change the literal's lexical identity.
 Explicitly typed literal text retains its spelling. The reader checks the
 configured literal budget for the collected fragment and canonical output.
 The shared canonicalizer imposes its own input, depth, and node limits.
+A namespace name in an XML literal may be an IRI with characters outside ASCII.
+It is read and written as it is, but the value space of `rdf:XMLLiteral` admits
+URI references only, so a reasoner may report such a literal as ill-typed.
 The reader supports directional language-tagged literals using inherited
 `rdf:version` and `its:dir` for property text and attributes. Direction is
 enabled by `1.2` or `1.2-basic` and requires a language tag.
@@ -151,6 +154,46 @@ An absolute IRI is kept as written, also when it has dot segments: RDF compares
 IRIs by their characters. When the base IRI is not known, use `Config::without_base`. A relative
 reference is then refused with `Error::RelativeIri`, which has the reference,
 unless the document sets `xml:base` around it.
+
+## Encodings
+
+The encoding is the one of the byte order mark, else the one that the caller
+gives, else the one that the XML declaration names, else UTF-8
+([RFC 7303](https://www.rfc-editor.org/rfc/rfc7303#section-3)). For the `charset`
+of an HTTP `Content-Type`:
+
+```rust
+use rdf_xml_codec::{CharacterEncoding, Config, EncodingError};
+
+fn with_charset(config: Config, charset: &str) -> Result<Config, EncodingError> {
+    // An unknown name is refused here, before the document is read.
+    let encoding: CharacterEncoding = charset.parse()?;
+    Ok(config.with_encoding(encoding))
+}
+```
+
+| Name | What the reader does |
+|---|---|
+| `UTF-8` | reads the bytes in place, without a copy |
+| `UTF-16`, `UTF-16LE`, `UTF-16BE` | needs a byte order mark, an XML declaration that names it, or the caller's word |
+| `US-ASCII` | refuses every other byte |
+| `ISO-8859-1` | reads the real one, as XML and IANA define it: the bytes 80 to 9F are control characters, not the quotes and dashes of `windows-1252` |
+| `windows-1252`, the other parts of ISO-8859, `GB18030`, `Shift_JIS` and all else that [`xml-input`](https://crates.io/crates/xml-input) lists | reads it |
+| `ISO-2022-JP`, UTF-32, UTF-7, EBCDIC and unknown names | refuses the document (`EncodingError::Unsupported`) |
+
+A name in the XML declaration that the byte order mark or the first bytes
+contradict is `EncodingError::Contradiction`, unless the caller gave the
+encoding: then the name is not looked at. Bytes that are wrong in the encoding are
+`EncodingError::Malformed`, with the place of the first one.
+
+The document is decoded as it is read, in the input buffer. Besides that, the
+reader keeps what its first read had after the XML declaration until it is
+decoded, at most one input buffer. Limits on events and literals count the text
+in UTF-8; the document byte budget counts the bytes of the source. So do the byte
+offsets of positions. They are exact, except in GB2312, GBK, GB18030 and EUC-JP:
+there every character outside ASCII counts as two bytes, or four beyond U+FFFF, so
+the offset is off after one of the rare characters with another length. The place
+in `EncodingError::Malformed` and all line numbers are always exact.
 
 ## Whole documents in one layout
 
