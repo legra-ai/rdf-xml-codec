@@ -11,8 +11,13 @@ use rdf_structural_model::DocumentPosition;
 use tokio::io::{AsyncRead, ReadBuf};
 use xml_input::{CharacterEncoding, EncodingError, Utf8Source};
 
+use super::mark::Mark;
 use crate::Error;
 use crate::budget::MemoryPlan;
+
+/// The most consumed text that is left uncounted, so that a position asked
+/// for without moving the mark costs little.
+const UNCOUNTED: usize = 4096;
 
 /// Buffers a source as UTF-8. The window holds the unread text of the
 /// current event. The buffer grows to its planned maximum while reads keep
@@ -23,8 +28,8 @@ pub(super) struct Input<R> {
     // bounded: its planned size or one XML event and one read, capped by
     // the event budget.
     bytes: Vec<u8>,
-    /// The document position of the buffer's first byte.
-    front: DocumentPosition,
+    /// How far positions are counted, never beyond `start`.
+    mark: Mark,
     /// The window starts here.
     start: usize,
     /// `bytes[..checked]` is valid UTF-8; the bytes after it end in an
@@ -61,7 +66,7 @@ impl<R> Input<R> {
             max_capacity: memory.max_input,
             overgrown: false,
             bytes: buffer,
-            front: DocumentPosition::START,
+            mark: Mark::new(),
             start: 0,
             checked: 0,
             exhausted: false,
@@ -90,13 +95,15 @@ impl<R> Input<R> {
 
     /// The byte offset in the document of the window's first byte.
     pub(super) fn offset(&self) -> u64 {
-        self.offset_after(0)
+        self.mark.offset_of(&self.inner, &self.bytes, self.start)
     }
 
     /// The byte offset in the document of what follows the next `len` bytes
     /// of the window.
-    pub(super) fn offset_after(&self, len: usize) -> u64 {
-        self.front.byte_offset() + self.inner.source_len(&self.bytes[..self.start + len])
+    pub(super) fn offset_after(&mut self, len: usize) -> u64 {
+        self.count();
+        self.mark
+            .offset_of(&self.inner, &self.bytes, self.start + len)
     }
 
     /// Whether the source delivered more than the document budget.
@@ -105,12 +112,22 @@ impl<R> Input<R> {
         self.over_budget
     }
 
-    /// The document position of the window's first byte. Only text that
-    /// leaves the buffer is counted on the way, so events carry no position.
+    /// The document position of the window's first byte. Text is counted in
+    /// blocks on the way, so events carry no position.
     pub(super) fn position(&self) -> DocumentPosition {
-        let text = &self.bytes[..self.start];
-        let lines = memchr::memchr_iter(b'\n', text).count() as u64;
-        DocumentPosition::new(self.offset(), self.front.line().saturating_add(lines))
+        self.mark.position_of(&self.inner, &self.bytes, self.start)
+    }
+
+    /// Count up to the window, so that a position there costs nothing.
+    #[cold]
+    pub(super) fn count(&mut self) {
+        self.mark.advance(&self.inner, &self.bytes, self.start);
+    }
+
+    /// The bytes looked at for positions so far.
+    #[cfg(test)]
+    pub(super) fn counting_work(&self) -> u64 {
+        self.mark.work()
     }
 
     /// Whether no byte follows the window. Invalid UTF-8 after the window
@@ -120,14 +137,11 @@ impl<R> Input<R> {
     }
 
     #[inline]
-    pub(super) const fn consume(&mut self, count: usize) {
+    pub(super) fn consume(&mut self, count: usize) {
         self.start += count;
-    }
-
-    /// Undoes the last [`Self::consume`], of `count` bytes.
-    #[inline]
-    pub(super) const fn give_back(&mut self, count: usize) {
-        self.start -= count;
+        if self.start - self.mark.at() > UNCOUNTED {
+            self.count();
+        }
     }
 
     /// Moves the unconsumed bytes to the front of the buffer and makes
@@ -136,7 +150,8 @@ impl<R> Input<R> {
     /// do not reallocate it each time.
     fn make_room(&mut self) {
         if self.start > 0 {
-            self.front = self.position();
+            self.count();
+            self.mark.moved_to_front();
             self.bytes.copy_within(self.start.., 0);
             self.bytes.truncate(self.bytes.len() - self.start);
             self.checked -= self.start;
@@ -165,10 +180,16 @@ impl<R> Input<R> {
             Err(error) => {
                 self.checked += error.valid_up_to();
                 if error.error_len().is_some() || self.exhausted {
+                    // Text that needed decoding is never wrong here, so a
+                    // byte of the buffer is a byte of the document.
+                    let place = self
+                        .mark
+                        .position()
+                        .after(&self.bytes[self.mark.at()..self.checked]);
                     self.invalid = Some(EncodingError::Malformed {
                         encoding: CharacterEncoding::UTF_8,
-                        byte_offset: self.front.byte_offset() + self.checked as u64,
-                        line: self.front.after(&self.bytes[..self.checked]).line(),
+                        byte_offset: place.byte_offset(),
+                        line: place.line(),
                     });
                     self.exhausted = true;
                 }

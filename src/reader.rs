@@ -22,6 +22,8 @@ use crate::{Config, Error, NodeOrdinal, ReaderBuffers};
 
 #[cfg(feature = "document-writer")]
 mod commented;
+#[cfg(test)]
+mod counting;
 mod lent;
 mod next_triple;
 mod omissions;
@@ -249,6 +251,7 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
                 Ok(Some(Progress::Complete)) => self.state = State::Complete,
                 Ok(Some(Progress::Reading)) => {}
                 Ok(Some(Progress::Omitted(omission))) => {
+                    self.source.count();
                     #[cfg(feature = "document-writer")]
                     if let Err(error) = self.keep(omission) {
                         return Poll::Ready(Err(self.fail(error)));

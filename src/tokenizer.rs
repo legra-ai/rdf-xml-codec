@@ -7,6 +7,7 @@
 
 mod doctype;
 mod input;
+mod mark;
 mod open_names;
 mod scan;
 
@@ -111,8 +112,19 @@ impl<R> Tokenizer<R> {
         self.input.position()
     }
 
+    /// Make [`Self::position`] cheap for the event read last.
+    pub(crate) fn count(&mut self) {
+        self.input.count();
+    }
+
+    /// The bytes looked at for positions so far.
+    #[cfg(test)]
+    pub(crate) fn counting_work(&self) -> u64 {
+        self.input.counting_work()
+    }
+
     /// The length of the document up to the end of the event read last.
-    pub(crate) fn bytes_read(&self) -> u64 {
+    pub(crate) fn bytes_read(&mut self) -> u64 {
         self.input.offset_after(self.lent)
     }
 
@@ -139,7 +151,6 @@ impl<R> Tokenizer<R> {
         mut ignored: impl FnMut(&str) -> bool,
     ) -> Result<Option<Event<'_>>, Error> {
         let lent = std::mem::take(&mut self.lent);
-        self.input.consume(lent);
         match self.step {
             Step::Begin => {
                 let window = self.input.window();
@@ -154,13 +165,11 @@ impl<R> Tokenizer<R> {
             }
             Step::Declared => {
                 self.step = Step::Scan;
-                self.input.give_back(lent);
                 self.check_encoding(lent)?;
                 self.input.consume(lent);
             }
             Step::CloseEmpty => {
                 // The end is part of the tag that started the element.
-                self.input.give_back(lent);
                 self.lent = lent;
                 self.step = Step::ClosedEmpty;
                 return Ok(Some(Event::End(BytesEnd::new(self.open.innermost()))));
@@ -168,8 +177,9 @@ impl<R> Tokenizer<R> {
             Step::ClosedEmpty => {
                 self.open.pop();
                 self.step = Step::Scan;
+                self.input.consume(lent);
             }
-            Step::Scan => {}
+            Step::Scan => self.input.consume(lent),
             Step::Done => return Ok(Some(Event::Eof)),
         }
         let (token, len) = loop {
