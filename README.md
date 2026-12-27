@@ -267,6 +267,12 @@ that a change to an ontology is a small diff. They take the ordered subjects of
 - A blank node that is used twice has an `rdf:nodeID` made from its content.
 - No literal changes. What RDF/XML cannot say, such as a property that ends in
   `/1`, is a `Form1Error`.
+- Characters that nobody sees, or that change how the text around them is shown,
+  are written as numbers in text and attributes, such as `&#x200B;` for the
+  zero-width space, so that they cannot hide a difference between two documents.
+  The list is [`InvisibleCharacters`](https://legra-ai.github.io/rdf-canonical-form/invisible/)
+  of rdf-canonical-form. Tab and line feed stay as they are, and so do comments
+  and the names of elements, where XML has no numbers.
 - Comments stay with what they belong to if you read them with
   `RdfXmlReader::with_comments` and give them to the `OrderingStage`.
   `Form1StartComments` and `Form1Writer::comment_at_end` are for those of the

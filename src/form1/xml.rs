@@ -4,7 +4,10 @@ use std::fmt::Write as _;
 
 use rdf_canonical_form::Comment;
 
-use super::{Form1Error, Form1Writer};
+use super::{
+    Form1Error, Form1Writer,
+    escape::{Escape, Place},
+};
 
 /// Writes lines with four spaces per level.
 #[derive(Debug, Default)]
@@ -120,29 +123,11 @@ impl Xml {
 
     /// The value of an attribute.
     pub(super) fn attribute(value: &str) -> Result<String, Form1Error> {
-        Ok(Self::text(value)?.replace('"', "&quot;"))
+        Escape::text(value, Place::Attribute)
     }
 
-    /// The text of an element. What a reader would change, and what nobody
-    /// can see, is written as a number.
+    /// The text of an element.
     pub(super) fn text(text: &str) -> Result<String, Form1Error> {
-        let mut escaped = String::with_capacity(text.len());
-        for character in text.chars() {
-            match character {
-                '&' => escaped.push_str("&amp;"),
-                '<' => escaped.push_str("&lt;"),
-                '>' => escaped.push_str("&gt;"),
-                '\t' | '\n' => escaped.push(character),
-                '\r' | '\u{7F}'..='\u{9F}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}' => {
-                    let _ = write!(escaped, "&#x{:X};", u32::from(character));
-                }
-                '\0'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => {
-                    let text = text.to_owned();
-                    return Err(Form1Error::Character { character, text });
-                }
-                _ => escaped.push(character),
-            }
-        }
-        Ok(escaped)
+        Escape::text(text, Place::Content)
     }
 }

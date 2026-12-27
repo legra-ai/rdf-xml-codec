@@ -8,6 +8,7 @@ use crate::{RDF, RDF_TYPE};
 
 mod comments;
 mod error;
+mod escape;
 mod kind;
 mod lists;
 mod names;
@@ -40,6 +41,15 @@ const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 /// above it or at the end of its line. For those of the document itself there
 /// are [`Form1StartComments`], which go between [`Self::DECLARATION`] and
 /// [`Self::root`], and [`Self::comment_at_end`].
+///
+/// Characters that nobody sees, or that change how the text around them is
+/// shown, are written as numbers, such as `&#x200B;`:
+/// [`InvisibleCharacters`](rdf_canonical_form::InvisibleCharacters) lists
+/// them. That is so in text and in attributes, and so in every IRI there and in
+/// the namespaces. A reader gives back the same characters. Tab and line feed
+/// stay as they are. XML has no numbers in the names of elements and in
+/// comments, so these keep such a character; of the list, only U+FEFF can be in
+/// a name.
 ///
 /// After an error the document cannot be completed.
 #[derive(Debug)]
