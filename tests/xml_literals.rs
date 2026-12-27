@@ -180,3 +180,43 @@ async fn a_name_in_a_literal_must_expand_to_an_iri() {
         }
     }
 }
+
+/// Namespace names are IRIs in practice, and such documents must be readable.
+#[tokio::test]
+async fn a_namespace_name_may_have_characters_outside_ascii() {
+    let declared = "<u:b xmlns:u='http://e.org/Größe#' u:c='&#x4E16;'>é</u:b>";
+    let expected = "<u:b xmlns:u=\"http://e.org/Größe#\" u:c=\"世\">é</u:b>";
+    let canonical = literal(declared, MODES[1], 1 << 16).await.unwrap();
+    assert_eq!(canonical, expected);
+    let preserved = literal(declared, MODES[0], 1 << 16).await.unwrap();
+    assert!(preserved.starts_with("<u:b xmlns:u=\"http://e.org/Größe#\""));
+
+    // The same, inherited from the document.
+    for mode in MODES {
+        let document = "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+             xmlns:u=\"http://e.org/Größe#\"><rdf:Description rdf:about=\"urn:s\">\
+             <rdf:value rdf:parseType=\"Literal\"><u:b u:c=\"世\">é</u:b></rdf:value>\
+             </rdf:Description></rdf:RDF>";
+        let config = Config::without_base(iri("urn:scope"), size(1 << 16)).with_xml_literals(mode);
+        let triples = read_all(document.as_bytes(), &config).await.unwrap();
+        let Term::Literal(literal) = triples[0].object() else {
+            panic!("a literal");
+        };
+        assert!(
+            literal
+                .lexical()
+                .contains("xmlns:u=\"http://e.org/Größe#\"")
+        );
+        if mode == XmlLiteralMode::ExclusiveCanonical {
+            assert_eq!(literal.lexical(), expected);
+        }
+        // The writer gives the text back, and it is read as the same literal.
+        let mut writer = Writer::new(Vec::new(), size(1 << 16));
+        writer.write(&triples[0]).await.unwrap();
+        let written = writer.finish().await.unwrap();
+        assert_eq!(
+            read_all(written.as_slice(), &config).await.unwrap(),
+            triples
+        );
+    }
+}
