@@ -24,6 +24,10 @@ pub enum Syntax {
 /// Both modes write text, attribute values, comments and processing
 /// instructions as canonical XML does: `&#x41;` is `A`, a CDATA section is
 /// escaped text, and a carriage return from a reference is `&#xD;`.
+///
+/// A namespace name may be an IRI with characters outside ASCII. Both modes
+/// keep it as it is, but a reasoner may report such a literal as ill-typed,
+/// because the value space of `rdf:XMLLiteral` admits URI references only.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum XmlLiteralMode {
     /// Serialize the fragment with its inherited namespace bindings, and keep

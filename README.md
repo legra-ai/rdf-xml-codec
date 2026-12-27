@@ -62,6 +62,9 @@ to parse-type content and can change the literal's lexical identity.
 Explicitly typed literal text retains its spelling. The reader checks the
 configured literal budget for the collected fragment and canonical output.
 The shared canonicalizer imposes its own input, depth, and node limits.
+A namespace name in an XML literal may be an IRI with characters outside ASCII.
+It is read and written as it is, but the value space of `rdf:XMLLiteral` admits
+URI references only, so a reasoner may report such a literal as ill-typed.
 The reader supports directional language-tagged literals using inherited
 `rdf:version` and `its:dir` for property text and attributes. Direction is
 enabled by `1.2` or `1.2-basic` and requires a language tag.
