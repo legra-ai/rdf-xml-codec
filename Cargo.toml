@@ -26,12 +26,12 @@ iri-rfc3987 = "0.3.31"
 iri-namespace = "0.2.48"
 memory-budget = { version = "0.1.35", default-features = false }
 rdf-structural-model = "0.7.39"
-rdf-canonical-form = { version = "0.0.11", optional = true }
+rdf-canonical-form = { version = "0.0.13", optional = true }
 rdf-reasoning = "2.23.34"
 quick-xml = "0.43.0"
 memchr = "2.8.0"
 tokio = { version = "1", features = ["io-util"] }
-xml-input = "0.0.1"
+xml-input = { version = "0.0.1", git = "https://github.com/legra-ai/xml-input", rev = "b203d7b156dc23efc98c60cb65eeb7ccfbd59d53" }
 
 [dev-dependencies]
 encoding_rs = "0.8.44"
