@@ -2123,8 +2123,9 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xml-input"
-version = "0.0.1"
-source = "git+https://github.com/legra-ai/xml-input?rev=8df4a943e48bca2b0e2df03640e8b8804afa5bfc#8df4a943e48bca2b0e2df03640e8b8804afa5bfc"
+version = "0.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "385737d9be3a0ca13b2bd9de08c7aee203ab7a4f17c93b1af37652b546a8dc42"
 dependencies = [
  "encoding_rs",
  "iri-namespace",
