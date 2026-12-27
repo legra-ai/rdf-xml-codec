@@ -1010,7 +1010,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "ryu-js",
- "thiserror 2.0.24",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1022,7 +1022,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "rand",
- "thiserror 2.0.24",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1035,7 +1035,7 @@ dependencies = [
  "oxrdf",
  "oxrdfxml",
  "oxttl",
- "thiserror 2.0.24",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1048,7 +1048,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "quick-xml 0.42.0",
- "thiserror 2.0.24",
+ "thiserror 1.0.69",
  "tokio",
 ]
 
@@ -1058,7 +1058,7 @@ version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1be10653cd3233084af84f5c13956751749187bcc23893fb6a6648450b31700"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1071,7 +1071,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "oxrdf",
- "thiserror 2.0.24",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -2124,7 +2124,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 [[package]]
 name = "xml-input"
 version = "0.0.1"
-source = "git+https://github.com/legra-ai/xml-input?rev=b203d7b156dc23efc98c60cb65eeb7ccfbd59d53#b203d7b156dc23efc98c60cb65eeb7ccfbd59d53"
+source = "git+https://github.com/legra-ai/xml-input?rev=8df4a943e48bca2b0e2df03640e8b8804afa5bfc#8df4a943e48bca2b0e2df03640e8b8804afa5bfc"
 dependencies = [
  "encoding_rs",
  "iri-namespace",

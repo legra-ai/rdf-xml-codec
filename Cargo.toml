@@ -31,7 +31,7 @@ rdf-reasoning = "2.23.34"
 quick-xml = "0.43.0"
 memchr = "2.8.0"
 tokio = { version = "1", features = ["io-util"] }
-xml-input = { version = "0.0.1", git = "https://github.com/legra-ai/xml-input", rev = "b203d7b156dc23efc98c60cb65eeb7ccfbd59d53" }
+xml-input = { version = "0.0.1", git = "https://github.com/legra-ai/xml-input", rev = "8df4a943e48bca2b0e2df03640e8b8804afa5bfc" }
 
 [dev-dependencies]
 encoding_rs = "0.8.44"
