@@ -194,6 +194,30 @@ contradict is `EncodingError::Contradiction`, unless the caller gave the
 encoding: then the name is not looked at. Bytes that are wrong in the encoding are
 `EncodingError::Malformed`, with the place of the first one.
 
+After reading, and also after an error, `RdfXmlReader::encoding` tells the
+encoding in which the document was read, and `RdfXmlReader::declared_encoding`
+the name in its XML declaration, also where that did not count. A program that
+writes the document again in UTF-8 can warn with them: an editor that has the
+file open in another encoding may save it in that one, and then the new
+declaration is wrong.
+
+```rust
+use rdf_xml_codec::{CharacterEncoding, RdfXmlReader};
+use tokio::io::AsyncRead;
+
+fn warning(reader: &RdfXmlReader<impl AsyncRead + Unpin>) -> Option<String> {
+    // Also for text that an editor passed on, which is read as UTF-8.
+    if let Some(name) = reader.declared_encoding()
+        && name.parse::<CharacterEncoding>() != Ok(CharacterEncoding::UTF_8)
+    {
+        return Some(format!("The file said it is in {name}; save it as UTF-8."));
+    }
+    let encoding = reader.encoding()?;
+    (encoding != CharacterEncoding::UTF_8)
+        .then(|| format!("The file was in {encoding}; save it as UTF-8."))
+}
+```
+
 The document is decoded as it is read, in the input buffer. Besides that, the
 reader keeps what its first read had after the XML declaration until it is
 decoded, at most one input buffer. Limits on events and literals count the text
