@@ -112,6 +112,12 @@ as the terms of a store, without an owned copy. Cancellation or
 an I/O error stops the writer because the sink may already contain partial
 XML.
 
+`RdfXmlEncoder` is the encoder inside the writer. It appends the same text to a
+`Vec` of the caller and does no I/O. Several of them can write one document in
+pieces: `encode_start` and `encode_end` write its tags once, and what an
+encoder wrote up to `finish` is complete, so the pieces can follow one another
+in any order.
+
 `Writer::new` produces RDF 1.1 output. `Writer::new_rdf12` emits RDF 1.2
 and ITS version declarations and writes directional literals with
 `xml:lang` and `its:dir`. The reader round-trip test verifies that both

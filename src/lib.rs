@@ -59,5 +59,5 @@ pub use view::{
     BlankNodeView, IriView, LanguageView, LiteralView, NestedView, ObjectView, SubjectView,
     TripleView,
 };
-pub use writer::{WriteError, Writer};
+pub use writer::{RdfXmlEncoder, WriteError, Writer};
 pub use xml_input::{CharacterEncoding, EncodingError};

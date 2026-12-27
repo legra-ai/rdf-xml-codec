@@ -6,7 +6,6 @@
 
 use tokio::io::AsyncWrite;
 
-use super::statement::Renderer;
 use super::{WriteError, Writer};
 use crate::view::{IriView, ObjectView, SubjectView};
 
@@ -23,8 +22,18 @@ impl AnonymousNodes {
         !self.elements.is_empty()
     }
 
+    /// Opens a node inside the property element with this name.
+    pub(super) fn open(&mut self, element: String) {
+        self.elements.push(element);
+    }
+
+    /// Ends the innermost node. Returns the name of its property element.
+    pub(super) fn close(&mut self) -> Result<String, WriteError> {
+        self.elements.pop().ok_or(WriteError::NoAnonymousNode)
+    }
+
     /// The number of nodes that are open inside one another.
-    fn depth(&self) -> Result<usize, WriteError> {
+    pub(super) fn depth(&self) -> Result<usize, WriteError> {
         match self.elements.len() {
             0 => Err(WriteError::NoAnonymousNode),
             depth => Ok(depth),
@@ -53,22 +62,9 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         subject: impl Into<SubjectView<'a>>,
         predicate: impl Into<IriView<'a>>,
     ) -> Result<(), WriteError> {
-        self.require_idle()?;
-        if self.nesting == 0 {
-            return Err(WriteError::NestingLimit { limit: 0 });
-        }
-        self.fragment.clear();
-        let mut renderer = Renderer::new(
-            &mut self.fragment,
-            &self.names,
-            &mut self.abbreviator,
-            self.rdf12,
-            self.nesting,
-        );
-        let (update, element) =
-            renderer.begin_anonymous(subject.into(), predicate.into(), &self.node)?;
-        self.node.apply(update, &self.names.node_prefix);
-        self.anonymous.elements.push(element);
+        self.require_running()?;
+        self.encoder
+            .stage_anonymous(subject.into(), predicate.into())?;
         self.deliver().await
     }
 
@@ -85,21 +81,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         predicate: impl Into<IriView<'a>>,
     ) -> Result<(), WriteError> {
         self.require_running()?;
-        if self.anonymous.depth()? >= self.nesting {
-            return Err(WriteError::NestingLimit {
-                limit: self.nesting,
-            });
-        }
-        self.fragment.clear();
-        let element = Renderer::new(
-            &mut self.fragment,
-            &self.names,
-            &mut self.abbreviator,
-            self.rdf12,
-            self.nesting,
-        )
-        .anonymous_property(predicate.into(), self.node.namespace())?;
-        self.anonymous.elements.push(element);
+        self.encoder.stage_nested_anonymous(predicate.into())?;
         self.deliver().await
     }
 
@@ -115,21 +97,8 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         object: impl Into<ObjectView<'a>>,
     ) -> Result<(), WriteError> {
         self.require_running()?;
-        let depth = self.anonymous.depth()?;
-        self.fragment.clear();
-        Renderer::new(
-            &mut self.fragment,
-            &self.names,
-            &mut self.abbreviator,
-            self.rdf12,
-            self.nesting,
-        )
-        .nested_property(
-            predicate.into(),
-            &object.into(),
-            self.node.namespace(),
-            depth,
-        )?;
+        self.encoder
+            .stage_property(predicate.into(), &object.into())?;
         self.deliver().await
     }
 
@@ -140,16 +109,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     /// [`WriteError::NoAnonymousNode`] without an open node.
     pub async fn end_anonymous(&mut self) -> Result<(), WriteError> {
         self.require_running()?;
-        let element = self
-            .anonymous
-            .elements
-            .pop()
-            .ok_or(WriteError::NoAnonymousNode)?;
-        // No larger than the start tag that the fragment limit admitted.
-        self.fragment.clear();
-        self.fragment.put_exempt("</");
-        self.fragment.put_exempt(&element);
-        self.fragment.put_exempt(">");
+        self.encoder.stage_anonymous_end()?;
         self.deliver().await
     }
 }
