@@ -212,6 +212,35 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         self.document.prefix_declarations()
     }
 
+    /// The encoding in which the document is read, whatever its XML
+    /// declaration says: [`CharacterEncoding::UTF_8`] with
+    /// [`RdfXmlReader::from_text`].
+    ///
+    /// `None` until it is known. From the first triple on it is, and also
+    /// when the reader has returned `None`. UTF-16 has its byte order:
+    /// `UTF-16BE` or `UTF-16LE`, never `UTF-16`.
+    ///
+    /// After an error it is what was known by then. That is `None` for an
+    /// unknown name in the XML declaration, unless a byte order mark, the
+    /// first bytes of UTF-16 or the caller told the encoding.
+    pub fn encoding(&self) -> Option<CharacterEncoding> {
+        self.source.encoding()
+    }
+
+    /// The encoding that the XML declaration names, as it is written.
+    ///
+    /// It is also given where it does not count: with
+    /// [`RdfXmlReader::from_text`], [`Config::with_encoding`] or a byte order
+    /// mark. The name may be unknown or wrong; if the document is refused for
+    /// it, it is still given after the error.
+    ///
+    /// `None` until the declaration has been read, and in a document without
+    /// one or without a name in it. As in XML, only what starts the document
+    /// is its declaration.
+    pub fn declared_encoding(&self) -> Option<&str> {
+        self.source.declared_encoding()
+    }
+
     /// Where the triple returned last is in the document: the byte offset and
     /// line of the start of the XML event that completed it.
     ///

@@ -26,16 +26,16 @@ iri-rfc3987 = "0.3.31"
 iri-namespace = "0.2.48"
 memory-budget = { version = "0.1.35", default-features = false }
 rdf-structural-model = "0.7.39"
-rdf-canonical-form = { version = "0.0.11", optional = true }
+rdf-canonical-form = { version = "0.0.17", optional = true }
 rdf-reasoning = "2.23.34"
 quick-xml = "0.43.0"
 memchr = "2.8.0"
 tokio = { version = "1", features = ["io-util"] }
-xml-input = "0.0.1"
+xml-input = "0.0.2"
 
 [dev-dependencies]
 encoding_rs = "0.8.44"
-sort-governor = "0.4.24"
+sort-governor = "0.4.29"
 # Competitors, benchmarked in benches/comparison only.
 futures = "0.3.34"
 oxixml-model = "0.1.3"

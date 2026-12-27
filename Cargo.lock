@@ -1250,9 +1250,9 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rdf-canonical-form"
-version = "0.0.11"
+version = "0.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7ebefc8d33d2a11b83e5bd5b272ceb8edc6186751dd6fcbefe40fd6baf9639d"
+checksum = "63e4cb73eb3b84e38e6be8937c206afef9b30eb0ae032a52a60051232ce413ef"
 dependencies = [
  "blake3",
  "futures-util",
@@ -1663,9 +1663,9 @@ dependencies = [
 
 [[package]]
 name = "sort-governor"
-version = "0.4.24"
+version = "0.4.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12efcf8787b05da7d74dd4f1f9ef183971fac6a9edfb2fcd0bd98182cfb4ed95"
+checksum = "348cd0d354b2cb859c34d07f3f5e9d6f9f32a989425e4714b831e2d20d57b860"
 dependencies = [
  "async-fs-io",
  "ciborium",
@@ -2123,9 +2123,9 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xml-input"
-version = "0.0.1"
+version = "0.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e1ab4b3fb5eef8b6950abce65fbb6b542e89838018b7aa8cbf942652e36d9d2"
+checksum = "385737d9be3a0ca13b2bd9de08c7aee203ab7a4f17c93b1af37652b546a8dc42"
 dependencies = [
  "encoding_rs",
  "iri-namespace",

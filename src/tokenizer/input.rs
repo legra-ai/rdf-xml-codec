@@ -93,6 +93,11 @@ impl<R> Input<R> {
         unsafe { str::from_utf8_unchecked(checked) }
     }
 
+    /// What the text comes from.
+    pub(super) const fn source(&self) -> &Utf8Source<R> {
+        &self.inner
+    }
+
     /// The byte offset in the document of the window's first byte.
     pub(super) fn offset(&self) -> u64 {
         self.mark.offset_of(&self.inner, &self.bytes, self.start)

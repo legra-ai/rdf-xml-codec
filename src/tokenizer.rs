@@ -5,6 +5,7 @@
 //! finds event boundaries across refills and checks well-formedness that
 //! spans events (matching end tags).
 
+mod declaration;
 mod doctype;
 mod input;
 mod mark;
@@ -59,6 +60,9 @@ pub(crate) struct Tokenizer<R> {
     max_event_bytes: usize,
     /// The offset of the first event, after a byte order mark.
     first: u64,
+    /// The encoding name in the XML declaration, once that is consumed.
+    // bounded: a part of one event.
+    declared: Option<Box<str>>,
 }
 
 /// The allocations a tokenizer leaves for the next one, all empty.
@@ -89,6 +93,7 @@ impl<R> Tokenizer<R> {
             max_bytes,
             max_event_bytes: max_event_bytes.min(MAX_SCANNED_EVENT),
             first: 0,
+            declared: None,
         }
     }
 
@@ -165,6 +170,7 @@ impl<R> Tokenizer<R> {
             }
             Step::Declared => {
                 self.step = Step::Scan;
+                self.keep_declared_encoding();
                 self.check_encoding(lent)?;
                 self.input.consume(lent);
             }
