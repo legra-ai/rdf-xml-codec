@@ -67,6 +67,20 @@ pub enum Error {
 }
 
 impl Error {
+    /// Whether the error is about the document as a whole: its encoding is not
+    /// one that can be read, however much of it was read to see that.
+    pub(crate) const fn is_at_start(&self) -> bool {
+        matches!(
+            self,
+            Self::Encoding(
+                EncodingError::Unsupported { .. }
+                    | EncodingError::Contradiction { .. }
+                    | EncodingError::NoByteOrderMark
+                    | EncodingError::DeclarationLimit { .. }
+            )
+        )
+    }
+
     /// Whether the error is about the document, not about reading it.
     pub(crate) const fn is_in_document(&self) -> bool {
         !matches!(self, Self::Io(_) | Self::Interrupted | Self::Failed)

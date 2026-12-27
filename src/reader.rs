@@ -274,7 +274,13 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
 
     fn fail(&mut self, error: Error) -> Error {
         self.state = State::Failed;
-        self.failed_at = error.is_in_document().then(|| self.source.position());
+        self.failed_at = error.is_in_document().then(|| {
+            if error.is_at_start() {
+                DocumentPosition::START
+            } else {
+                self.source.position()
+            }
+        });
         error
     }
 

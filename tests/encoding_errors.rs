@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 
 use common::encodings::{Form, config, document, read};
 use iri_rfc3987::Iri;
-use rdf_xml_codec::{Config, EncodingError, Error};
+use rdf_xml_codec::{Config, DocumentPosition, EncodingError, Error};
 
 #[tokio::test]
 async fn wrong_bytes_are_reported_where_they_are() {
@@ -83,12 +83,7 @@ async fn names_that_cannot_be_right_are_refused() {
         let mut errors = Vec::new();
         for piece in [1, usize::MAX] {
             let (_, at, result) = read(&bytes, piece, config()).await;
-            let mark = [2, 3].into_iter().find(|&len| {
-                [&b"\xFE\xFF"[..], b"\xFF\xFE", b"\xEF\xBB\xBF"].contains(&&bytes[..len])
-            });
-            let at = at.unwrap();
-            assert!(at.byte_offset() == 0 || Some(at.byte_offset()) == mark.map(|m| m as u64));
-            assert_eq!(at.line().get(), 1);
+            assert_eq!(at, Some(DocumentPosition::START));
             errors.push(result.unwrap_err());
         }
         assert_eq!(errors[0].to_string(), errors[1].to_string());
