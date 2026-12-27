@@ -2,22 +2,20 @@
 
 use std::num::NonZeroUsize;
 
-use iri_namespace::{Abbreviator, PrefixMap};
+use iri_namespace::PrefixMap;
 use iri_rfc3987::Iri;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use self::anonymous::AnonymousNodes;
-use self::fragment::Fragment;
-use self::names::Names;
-use self::node::OpenNode;
-use self::statement::{DEFAULT_NESTING, Renderer};
 use crate::view::TripleView;
 
 mod anonymous;
+mod encoder;
 mod fragment;
 mod names;
 mod node;
 mod statement;
+
+pub use self::encoder::RdfXmlEncoder;
 
 /// A statement that cannot be rendered, an output limit, or a sink failure.
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +47,11 @@ pub enum WriteError {
     Stopped,
 }
 
+impl WriteError {
+    /// Prefixes that come after the start tag was written.
+    const LATE_PREFIXES: Self = Self::Unsupported("prefixes declared after the first statement");
+}
+
 /// An RDF/XML writer that delivers each statement before accepting the next.
 ///
 /// Consecutive statements about one subject share a node element: it is a
@@ -60,15 +63,11 @@ pub enum WriteError {
 /// pending write or receiving an I/O error stops the writer because partial
 /// XML may already have reached the sink. Rejected values and fragment limits
 /// are detected before any bytes from that call are written.
+///
+/// [`RdfXmlEncoder`] writes the same text into memory.
 pub struct Writer<W> {
     sink: W,
-    fragment: Fragment,
-    names: Names,
-    abbreviator: Abbreviator,
-    node: OpenNode,
-    anonymous: AnonymousNodes,
-    rdf12: bool,
-    nesting: usize,
+    encoder: RdfXmlEncoder,
     started: bool,
     stopped: bool,
 }
@@ -86,16 +85,9 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     }
 
     fn with_version(sink: W, max_fragment_bytes: NonZeroUsize, rdf12: bool) -> Self {
-        let names = Names::new(rdf12, &PrefixMap::default());
         Self {
             sink,
-            fragment: Fragment::new(max_fragment_bytes.get()),
-            abbreviator: names.abbreviator(),
-            names,
-            node: OpenNode::default(),
-            anonymous: AnonymousNodes::default(),
-            rdf12,
-            nesting: DEFAULT_NESTING,
+            encoder: RdfXmlEncoder::with_version(max_fragment_bytes, rdf12),
             started: false,
             stopped: false,
         }
@@ -116,12 +108,9 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     /// Refused once a triple has been written: the document element is out.
     pub fn with_prefixes(mut self, prefixes: &PrefixMap) -> Result<Self, WriteError> {
         if self.started || self.stopped {
-            return Err(WriteError::Unsupported(
-                "prefixes declared after the first statement",
-            ));
+            return Err(WriteError::LATE_PREFIXES);
         }
-        self.names = Names::new(self.rdf12, prefixes);
-        self.abbreviator = self.names.abbreviator();
+        self.encoder.declare(prefixes);
         Ok(self)
     }
 
@@ -133,7 +122,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     /// with a larger one.
     #[must_use]
     pub fn with_nesting_limit(mut self, levels: usize) -> Self {
-        self.nesting = levels;
+        self.encoder = self.encoder.with_nesting_limit(levels);
         self
     }
 
@@ -151,7 +140,7 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     /// written.
     #[must_use]
     pub fn preserving_blank_node_labels(mut self, scope: Iri<String>) -> Self {
-        self.fragment.preserve_labels(scope);
+        self.encoder = self.encoder.preserving_blank_node_labels(scope);
         self
     }
 
@@ -160,23 +149,14 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     /// Takes a [`TripleView`] of the caller's own text, or a reference to a
     /// structural triple.
     pub async fn write<'a>(&mut self, triple: impl Into<TripleView<'a>>) -> Result<(), WriteError> {
-        self.require_idle()?;
-        self.fragment.clear();
-        let update = Renderer::new(
-            &mut self.fragment,
-            &self.names,
-            &mut self.abbreviator,
-            self.rdf12,
-            self.nesting,
-        )
-        .statement(&triple.into(), &self.node)?;
-        self.node.apply(update, &self.names.node_prefix);
+        self.require_running()?;
+        self.encoder.stage_triple(&triple.into())?;
         // As `deliver`, whose own future costs more than it does.
         self.stopped = true;
         if !self.started {
             self.start().await?;
         }
-        self.sink.write_all(self.fragment.as_bytes()).await?;
+        self.sink.write_all(self.encoder.staged()).await?;
         self.stopped = false;
         Ok(())
     }
@@ -189,30 +169,20 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
         Ok(())
     }
 
-    /// Refuses a statement or the end of the document while an anonymous node
-    /// is open.
-    fn require_idle(&self) -> Result<(), WriteError> {
-        self.require_running()?;
-        if self.anonymous.is_open() {
-            return Err(WriteError::OpenAnonymousNode);
-        }
-        Ok(())
-    }
-
     /// Hand the fragment to the sink, after the document start tag.
     async fn deliver(&mut self) -> Result<(), WriteError> {
         self.stopped = true;
         if !self.started {
             self.start().await?;
         }
-        self.sink.write_all(self.fragment.as_bytes()).await?;
+        self.sink.write_all(self.encoder.staged()).await?;
         self.stopped = false;
         Ok(())
     }
 
     /// Write the document start tag.
     async fn start(&mut self) -> Result<(), WriteError> {
-        self.sink.write_all(self.names.start.as_bytes()).await?;
+        self.sink.write_all(self.encoder.start_tag()).await?;
         self.started = true;
         Ok(())
     }
@@ -241,25 +211,14 @@ impl<W: AsyncWrite + Unpin> Writer<W> {
     /// [`WriteError::OpenAnonymousNode`] while an anonymous node is open: the
     /// document is incomplete.
     pub async fn finish(mut self) -> Result<W, WriteError> {
-        self.require_idle()?;
+        self.require_running()?;
+        self.encoder.stage_finish()?;
         if !self.started {
-            self.sink.write_all(self.names.start.as_bytes()).await?;
-        }
-        self.fragment.clear();
-        if self.node.is_open() {
-            Renderer::new(
-                &mut self.fragment,
-                &self.names,
-                &mut self.abbreviator,
-                self.rdf12,
-                self.nesting,
-            )
-            .close_node(&self.node);
-            self.node.close();
+            self.sink.write_all(self.encoder.start_tag()).await?;
         }
         self.stopped = true;
-        self.sink.write_all(self.fragment.as_bytes()).await?;
-        self.sink.write_all(self.names.end.as_bytes()).await?;
+        self.sink.write_all(self.encoder.staged()).await?;
+        self.sink.write_all(self.encoder.end_tag()).await?;
         self.sink.flush().await?;
         Ok(self.sink)
     }
