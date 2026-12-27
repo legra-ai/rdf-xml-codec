@@ -136,3 +136,21 @@ async fn a_base_keeps_its_dot_segments() {
         ]
     );
 }
+
+/// What follows the last slash of the base is replaced before dot segments
+/// are removed (RFC 3986 section 5.2.3), so `..` there goes nowhere.
+#[tokio::test]
+async fn a_last_segment_of_dots_in_the_base_is_replaced() {
+    let nodes = "<rdf:Description rdf:about=\"x\"><e:p rdf:resource=\"../x\"/>\
+                 <e:p rdf:resource=\"./y\"/><e:p rdf:resource=\"\"/></rdf:Description>";
+    let triples = read(" xml:base=\"http://e.org/a/b/..\"", nodes).await;
+    let found: Vec<_> = triples.iter().map(|t| [subject(t), object(t)]).collect();
+    assert_eq!(
+        found,
+        [
+            ["http://e.org/a/b/x", "http://e.org/a/x"],
+            ["http://e.org/a/b/x", "http://e.org/a/b/y"],
+            ["http://e.org/a/b/x", "http://e.org/a/b/.."],
+        ]
+    );
+}
