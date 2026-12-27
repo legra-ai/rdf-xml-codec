@@ -68,13 +68,13 @@ async fn refuses_invalid_utf8_even_split_across_reads() {
         read_all(bytes.as_slice(), &config(bytes.len())).await,
         read_all(Trickle(&bytes), &config(bytes.len())).await,
     ] {
-        assert!(matches!(result, Err(Error::Xml(_))), "{result:?}");
+        assert!(matches!(result, Err(Error::Encoding(_))), "{result:?}");
     }
     // A document that ends inside a character is refused too.
-    let truncated = &bytes[..bytes.len() - 26];
+    let truncated = &bytes[..bytes.len() - 23];
     assert!(matches!(
         read_all(Trickle(truncated), &config(bytes.len())).await,
-        Err(Error::Xml(_))
+        Err(Error::Encoding(_))
     ));
 }
 

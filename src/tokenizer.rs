@@ -20,6 +20,7 @@ use quick_xml::events::{
 use quick_xml::parser::{Parser, PiParser};
 use rdf_structural_model::DocumentPosition;
 use tokio::io::AsyncRead;
+use xml_input::Utf8Source;
 
 use self::input::Input;
 use self::open_names::OpenNames;
@@ -37,6 +38,8 @@ enum Step {
     Begin,
     /// Consume the previous event's bytes, then scan.
     Scan,
+    /// Check the XML declaration just lent out, then scan.
+    Declared,
     /// Close the empty element just started.
     CloseEmpty,
     /// Forget the empty element just closed, then scan.
@@ -53,6 +56,8 @@ pub(crate) struct Tokenizer<R> {
     lent: usize,
     max_bytes: usize,
     max_event_bytes: usize,
+    /// The offset of the first event, after a byte order mark.
+    first: u64,
 }
 
 /// The allocations a tokenizer leaves for the next one, all empty.
@@ -68,7 +73,7 @@ impl<R> Tokenizer<R> {
     /// event, buffering ahead as `memory` plans. No event exceeds
     /// [`MAX_SCANNED_EVENT`], whatever the budget.
     pub(crate) fn new(
-        source: R,
+        source: Utf8Source<R>,
         memory: MemoryPlan,
         max_bytes: usize,
         max_event_bytes: usize,
@@ -82,6 +87,7 @@ impl<R> Tokenizer<R> {
             lent: 0,
             max_bytes,
             max_event_bytes: max_event_bytes.min(MAX_SCANNED_EVENT),
+            first: 0,
         }
     }
 
@@ -106,8 +112,8 @@ impl<R> Tokenizer<R> {
     }
 
     /// The length of the document up to the end of the event read last.
-    pub(crate) const fn bytes_read(&self) -> u64 {
-        self.input.offset() + self.lent as u64
+    pub(crate) fn bytes_read(&self) -> u64 {
+        self.input.offset_after(self.lent)
     }
 
     /// The document budget's error once the source delivered more than
@@ -143,7 +149,14 @@ impl<R> Tokenizer<R> {
                 if window.starts_with(BYTE_ORDER_MARK) {
                     self.input.consume(BYTE_ORDER_MARK.len());
                 }
+                self.first = self.input.offset();
                 self.step = Step::Scan;
+            }
+            Step::Declared => {
+                self.step = Step::Scan;
+                self.input.give_back(lent);
+                self.check_encoding(lent)?;
+                self.input.consume(lent);
             }
             Step::CloseEmpty => {
                 // The end is part of the tag that started the element.
@@ -182,6 +195,26 @@ impl<R> Tokenizer<R> {
         Self::event(&mut self.open, &mut self.step, token, text)
             .map(Some)
             .map_err(Error::Xml)
+    }
+
+    /// Check that the encoding in the XML declaration, the next `len` bytes,
+    /// counts: the source finds it only where the document starts.
+    #[cold]
+    fn check_encoding(&self, len: usize) -> Result<(), Error> {
+        let content = &self.input.window()[2..len - 2];
+        let declaration = BytesDecl::from_start(BytesStart::from_content(content, 3));
+        let encoding = declaration
+            .encoding()
+            .transpose()
+            .map_err(|_| Error::Syntax("invalid XML encoding declaration"))?;
+        if self.input.offset() > self.first
+            && encoding.is_some_and(|name| !name.eq_ignore_ascii_case("UTF-8"))
+        {
+            return Err(Error::Unsupported(
+                "an encoding in an XML declaration that does not start the document",
+            ));
+        }
+        Ok(())
     }
 
     /// The length of the whitespace-only text that starts the window and
@@ -261,7 +294,7 @@ impl<R> Tokenizer<R> {
                 Event::Start(BytesStart::from_content(content, name_len))
             }
             Token::End => Event::End(BytesEnd::new(Self::end(open, &text[2..text.len() - 1])?)),
-            Token::Instruction => Self::instruction(text)?,
+            Token::Instruction => Self::instruction(step, text)?,
             Token::Comment(content) => {
                 let content = content.of(text);
                 if content.contains("--") {
@@ -296,7 +329,8 @@ impl<R> Tokenizer<R> {
     }
 
     /// A processing instruction or the XML declaration.
-    fn instruction(text: &str) -> Result<Event<'_>, quick_xml::Error> {
+    #[inline(never)]
+    fn instruction<'t>(step: &mut Step, text: &'t str) -> Result<Event<'t>, quick_xml::Error> {
         if text.len() <= 3 {
             return Err(PiParser(false).eof_error(text.as_bytes()).into());
         }
@@ -304,6 +338,7 @@ impl<R> Tokenizer<R> {
         let bytes = content.as_bytes();
         Ok(
             if bytes.starts_with(b"xml") && bytes.get(3).is_none_or(|b| b.is_ascii_whitespace()) {
+                *step = Step::Declared;
                 Event::Decl(BytesDecl::from_start(BytesStart::from_content(content, 3)))
             } else {
                 Event::PI(BytesPI::new(Cow::Borrowed(content)))

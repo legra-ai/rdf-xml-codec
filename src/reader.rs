@@ -9,6 +9,7 @@ use rdf_structural_model::{
     BlankNodeId, BlankNodeOrigin, DatatypeOrigin, DocumentPosition, Triple,
 };
 use tokio::io::AsyncRead;
+use xml_input::Utf8Source;
 
 use self::next_triple::Pull;
 pub(crate) use self::omissions::Omission;
@@ -32,10 +33,16 @@ enum State {
     Failed,
 }
 
-/// Reads UTF-8 XML 1.0 RDF/XML and yields one triple per pull.
+/// Reads XML 1.0 RDF/XML and yields one triple per pull.
 ///
-/// The input budget includes all XML bytes. The tokenizer and decoded literal
-/// each have separate budgets, defaulting to 128 KiB and 1 MiB respectively.
+/// The document is in the encoding of its byte order mark, of
+/// [`Config::with_encoding`] or of its XML declaration, or else in UTF-8.
+/// Positions count the bytes of the source; the README has the few encodings
+/// in which a byte offset is not always exact.
+///
+/// The input budget includes all XML bytes, before decoding. The tokenizer and
+/// decoded literal each have separate budgets, defaulting to 128 KiB and 1 MiB
+/// respectively.
 /// The element stack is bounded by the configured depth, defaulting to 64.
 /// The configured memory budget sizes the input buffer, 4 KiB by default, and
 /// with it how far the source is read ahead. The reader reads the next
@@ -69,6 +76,12 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     /// Read `source` in the buffers of an earlier reader, which
     /// [`RdfXmlReader::into_buffers`] returned.
     pub fn with_buffers(source: R, config: Config, buffers: ReaderBuffers) -> Self {
+        // One byte more than allowed shows that a document is too long.
+        let limit = (config.max_bytes.get() as u64).saturating_add(1);
+        let mut source = Utf8Source::new(source, limit);
+        if let Some(encoding) = config.encoding {
+            source = source.with_encoding(encoding);
+        }
         let source = Tokenizer::new(
             source,
             config.memory_plan(),

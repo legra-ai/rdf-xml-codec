@@ -241,21 +241,15 @@ impl Document {
                 return Ok(Progress::Omitted(Omission::Instruction));
             }
             Event::Decl(declaration) if !self.root_found && !self.declaration_seen => {
-                if declaration.version()?.as_ref() != "1.0"
-                    || declaration
-                        .encoding()
-                        .transpose()
-                        .map_err(|_| Error::Syntax("invalid XML encoding declaration"))?
-                        .is_some_and(|value| !value.eq_ignore_ascii_case("UTF-8"))
-                {
-                    return Err(Error::Unsupported("only UTF-8 XML 1.0"));
+                if declaration.version()?.as_ref() != "1.0" {
+                    return Err(Error::Unsupported("only XML 1.0"));
                 }
                 self.declaration_seen = true;
                 self.standalone =
                     matches!(declaration.standalone(), Some(Ok(value)) if value.as_ref() == "yes");
             }
             Event::DocType(value) if !self.root_found && !self.doctype_seen => {
-                self.entities = LocalEntities::parse(&value.xml10_content(), self.standalone)?;
+                self.entities = LocalEntities::parse(value.as_ref(), self.standalone)?;
                 self.doctype_seen = true;
             }
             Event::DocType(_) => return Err(Error::Syntax("misplaced or repeated DOCTYPE")),

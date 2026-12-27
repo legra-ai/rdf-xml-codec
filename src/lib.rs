@@ -60,3 +60,4 @@ pub use view::{
     TripleView,
 };
 pub use writer::{WriteError, Writer};
+pub use xml_input::{CharacterEncoding, EncodingError};
