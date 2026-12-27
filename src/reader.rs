@@ -9,7 +9,7 @@ use rdf_structural_model::{
     BlankNodeId, BlankNodeOrigin, DatatypeOrigin, DocumentPosition, Triple,
 };
 use tokio::io::AsyncRead;
-use xml_input::Utf8Source;
+use xml_input::{CharacterEncoding, Utf8Source};
 
 use self::next_triple::Pull;
 pub(crate) use self::omissions::Omission;
@@ -70,13 +70,36 @@ pub struct RdfXmlReader<R> {
     reading: bool,
 }
 
+impl<'a> RdfXmlReader<&'a [u8]> {
+    /// Read a document that is already decoded, such as a `String`.
+    ///
+    /// The text is read as what it is, whatever encoding its XML declaration
+    /// or [`Config::with_encoding`] names. A byte order mark at its start is
+    /// passed. Positions count the bytes of `text`.
+    pub fn from_text(text: &'a str, config: Config) -> Self {
+        Self::new(
+            text.as_bytes(),
+            config.with_encoding(CharacterEncoding::UTF_8),
+        )
+    }
+}
+
 impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
+    /// Read the bytes of a document as they were stored or sent.
+    ///
+    /// Do not pass the bytes of text that is already decoded: its XML
+    /// declaration still names the old encoding, so the reader decodes it a
+    /// second time and gives wrong characters without an error. With
+    /// `encoding="ISO-8859-1"`, `é` becomes `Ã©`. Use [`Self::from_text`]
+    /// for a `&str`, and for a stream of decoded text
+    /// [`Config::with_encoding`] with [`CharacterEncoding::UTF_8`].
     pub fn new(source: R, config: Config) -> Self {
         Self::with_buffers(source, config, ReaderBuffers::new())
     }
 
     /// Read `source` in the buffers of an earlier reader, which
-    /// [`RdfXmlReader::into_buffers`] returned.
+    /// [`RdfXmlReader::into_buffers`] returned. As for [`Self::new`], these
+    /// are the bytes as they were stored or sent.
     pub fn with_buffers(source: R, config: Config, buffers: ReaderBuffers) -> Self {
         // One byte more than allowed shows that a document is too long.
         let limit = (config.max_bytes.get() as u64).saturating_add(1);

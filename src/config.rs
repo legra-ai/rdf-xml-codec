@@ -104,6 +104,9 @@ impl Config {
     /// it, such as from an HTTP `Content-Type`. By RFC 7303 a byte order mark
     /// outranks it, and it outranks the name in the XML declaration, which is
     /// then not looked at.
+    ///
+    /// Text that was decoded before it came here is in
+    /// [`CharacterEncoding::UTF_8`], whatever its declaration says.
     pub const fn with_encoding(mut self, encoding: CharacterEncoding) -> Self {
         self.encoding = Some(encoding);
         self
