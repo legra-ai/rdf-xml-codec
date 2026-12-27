@@ -30,7 +30,9 @@ use crate::view::{IriView, ObjectView, SubjectView, TripleView};
 /// once, a finished piece is complete, so the pieces can follow one another in
 /// any order. Statements share a node element within a piece. Give all
 /// encoders of a document the same version and prefixes, as the start tag
-/// declares them for all pieces.
+/// declares them for all pieces. Give them the same option for labels too
+/// ([`Self::preserving_blank_node_labels`]), so that a blank node gets the
+/// same label in each piece.
 ///
 /// ```
 /// use std::num::NonZeroUsize;

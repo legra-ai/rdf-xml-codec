@@ -197,6 +197,43 @@ async fn pieces_make_a_document_in_any_order() {
     }
 }
 
+/// A blank node in the pieces of two encoders is one node, and another node of
+/// the same scope is not.
+#[tokio::test]
+async fn encoders_share_the_blank_nodes_of_a_scope() {
+    let new: [fn() -> RdfXmlEncoder; 2] = [
+        || RdfXmlEncoder::new(BOUND),
+        || RdfXmlEncoder::new(BOUND).preserving_blank_node_labels(iri("urn:scope")),
+    ];
+    for encoder in new {
+        let mut document = Vec::new();
+        encoder().encode_start(&mut document);
+        for part in [
+            vec![triple("urn:a", "near", Term::BlankNode(blank("x")))],
+            vec![
+                triple("_:x", "near", Term::Iri(iri("urn:b"))),
+                triple("_:y", "near", Term::Iri(iri("urn:b"))),
+            ],
+        ] {
+            let mut encoder = encoder();
+            for triple in &part {
+                encoder.encode_triple(triple, &mut document).unwrap();
+            }
+            encoder.finish(&mut document).unwrap();
+        }
+        encoder().encode_end(&mut document).unwrap();
+        let read = read(&document).await;
+        let [use_, same, other] = read.as_slice() else {
+            panic!("{read:?}");
+        };
+        let Term::BlankNode(used) = use_.object() else {
+            panic!("{use_:?}");
+        };
+        assert_eq!(same.subject(), &Subject::BlankNode(used.clone()));
+        assert_ne!(other.subject(), &Subject::BlankNode(used.clone()));
+    }
+}
+
 #[test]
 fn an_error_leaves_the_text_and_the_encoder_as_they_were() {
     let mut encoder = RdfXmlEncoder::new(NonZeroUsize::new(200).unwrap());
