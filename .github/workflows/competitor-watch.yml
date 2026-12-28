@@ -1,8 +1,9 @@
 name: Competitor watch
 
 # Weekly check that this crate stays faster and/or leaner than every
-# competitor crate in the comparison benchmark. A loss opens (or updates)
-# an issue and fails the run.
+# competitor crate in the comparison benchmark. A loss opens (or updates) an
+# issue and fails the run. Dependabot keeps the competitors, which are
+# development dependencies, at their latest releases.
 
 on:
   schedule:
@@ -26,7 +27,6 @@ permissions:
 
 env:
   BENCH: comparison
-  COMPETITORS: oxrdfxml oxixml-rdfxml rio_xml sophia_xml rdf-reader-rdfxml
   METRIC: ${{ inputs.metric || 'both' }}
   RUNS: '3'
   ISSUE_TITLE: 'Competitor watch: a competitor beats this crate'
@@ -40,11 +40,11 @@ jobs:
         with:
           toolchain: 1.99.1
           rustflags: -D warnings
-      - name: Show competitor versions
+      - name: List the measured versions
         run: |
-          for crate in $COMPETITORS; do
-            cargo tree --locked -e dev -i "$crate" --depth 0 || { printf 'competitor %s missing\n' "$crate" >&2; exit 1; }
-          done
+          cargo tree --locked --edges dev --depth 1 --prefix none > "$RUNNER_TEMP/versions.txt" \
+            || { printf 'cannot list the versions\n' >&2; exit 1; }
+          cat "$RUNNER_TEMP/versions.txt"
       - name: Build benchmark
         run: cargo bench --locked --bench "$BENCH" --no-run || exit 1
       - name: Run benchmark
@@ -60,6 +60,7 @@ jobs:
           status=0
           python3 scripts/competitor_watch.py "$RUNNER_TEMP"/results/run-*.tsv \
             --metric "$METRIC" --report "$RUNNER_TEMP/report.md" || status=$?
+          { printf '\nMeasured versions:\n\n```\n'; cat "$RUNNER_TEMP/versions.txt"; printf '```\n'; } >> "$RUNNER_TEMP/report.md" || exit 1
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY" || true  # report missing only when status is 2
           echo "status=$status" >> "$GITHUB_OUTPUT" || exit 1
           if (( status > 1 )); then exit "$status"; fi
