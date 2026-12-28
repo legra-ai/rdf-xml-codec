@@ -27,7 +27,6 @@ iri-namespace = "0.2.48"
 memory-budget = { version = "0.1.35", default-features = false }
 rdf-structural-model = "0.7.39"
 rdf-canonical-form = { version = "0.0.19", optional = true }
-rdf-reasoning = "2.23.34"
 quick-xml = "0.43.0"
 memchr = "2.8.0"
 tokio = { version = "1", features = ["io-util"] }

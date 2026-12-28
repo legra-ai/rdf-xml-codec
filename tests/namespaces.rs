@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{Literal, Subject, Term, Triple};
-use rdf_xml_codec::{Config, Error, WriteError, Writer};
+use rdf_xml_codec::{Config, Error, WriteError, Writer, XmlLiteralMode};
 
 fn iri(text: &str) -> Iri<String> {
     Iri::parse_owned(text.into()).unwrap()
@@ -102,18 +102,31 @@ async fn invalid_local_names_are_refused() {
 }
 
 #[tokio::test]
-async fn xml_literals_declare_inherited_bindings_not_redeclared_at_their_root() {
+async fn xml_literals_declare_inherited_bindings() {
     let xml = br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:e:" xmlns:f="urn:f:">
       <rdf:Description rdf:about="urn:s"><e:p rdf:parseType="Literal"><f:x xmlns:e="urn:other:"/></e:p></rdf:Description>
     </rdf:RDF>"#;
-    let triples = read_all(xml.as_slice(), &config(4096)).await.unwrap();
-    let Term::Literal(literal) = triples[0].object() else {
-        panic!("expected an XML literal")
+    let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let preserved =
+        format!(r#"<f:x xmlns:e="urn:other:" xmlns:rdf="{rdf}" xmlns:f="urn:f:"></f:x>"#);
+    for (mode, expected) in [
+        (XmlLiteralMode::PreserveNamespaces, preserved.as_str()),
+        (
+            XmlLiteralMode::ExclusiveCanonical,
+            r#"<f:x xmlns:f="urn:f:"></f:x>"#,
+        ),
+    ] {
+        let config = config(4096).with_xml_literals(mode);
+        let triples = read_all(xml.as_slice(), &config).await.unwrap();
+        assert_eq!(lexical(&triples[0]), expected);
+    }
+}
+
+fn lexical(triple: &Triple) -> &str {
+    let Term::Literal(literal) = triple.object() else {
+        panic!("an XML literal is a literal");
     };
-    assert_eq!(
-        literal.lexical(),
-        r#"<f:x xmlns:e="urn:other:" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:f="urn:f:"></f:x>"#
-    );
+    literal.lexical()
 }
 
 async fn written(triple: &Triple) -> Result<String, WriteError> {
@@ -182,20 +195,27 @@ async fn names_resolve_among_thousands_of_declarations() {
     let xml = format!(
         "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"{declared}>\
          <rdf:Description rdf:about=\"urn:s\">{properties}\
-         <p7:literal rdf:parseType=\"Literal\" xmlns:p8=\"urn:inner:\"><a/></p7:literal>\
+         <p7:literal rdf:parseType=\"Literal\" xmlns:p8=\"urn:inner:\"><p8:a p7:b=\"c\"/></p7:literal>\
          </rdf:Description></rdf:RDF>"
     );
-    let triples = read_all(xml.as_bytes(), &config(1 << 20)).await.unwrap();
-    assert_eq!(triples.len(), COUNT + 1);
-    for (number, triple) in triples[..COUNT].iter().enumerate() {
-        assert_eq!(triple.predicate().as_str(), format!("urn:{number}:p"));
-    }
-    let Term::Literal(literal) = triples[COUNT].object() else {
-        panic!("an XML literal is a literal");
-    };
-    let expected = declared.replace("\"urn:8:\"", "\"urn:inner:\"");
-    assert_eq!(
-        literal.lexical(),
-        format!("<a xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"{expected}></a>")
+    let inherited = declared.replace("\"urn:8:\"", "\"urn:inner:\"");
+    let preserved = format!(
+        "<p8:a p7:b=\"c\" \
+         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"{inherited}></p8:a>"
     );
+    for (mode, expected) in [
+        (XmlLiteralMode::PreserveNamespaces, preserved.as_str()),
+        (
+            XmlLiteralMode::ExclusiveCanonical,
+            "<p8:a xmlns:p7=\"urn:7:\" xmlns:p8=\"urn:inner:\" p7:b=\"c\"></p8:a>",
+        ),
+    ] {
+        let config = config(1 << 20).with_xml_literals(mode);
+        let triples = read_all(xml.as_bytes(), &config).await.unwrap();
+        assert_eq!(triples.len(), COUNT + 1);
+        for (number, triple) in triples[..COUNT].iter().enumerate() {
+            assert_eq!(triple.predicate().as_str(), format!("urn:{number}:p"));
+        }
+        assert_eq!(lexical(&triples[COUNT]), expected);
+    }
 }

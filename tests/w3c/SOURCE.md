@@ -37,17 +37,18 @@ files change XML-literal lexical values in RDF 1.1 `xml-canon-test001` and
 All four expected graphs omit the unused inherited namespace declarations,
 including inside reified objects and triple terms.
 
-With the default serialization the later fixture set has exactly those four
-graph mismatches. With exclusive canonical serialization, the RDF 1.1
+With `XmlLiteralMode::PreserveNamespaces` the later fixture set has exactly those four
+graph mismatches. With exclusive canonical text, the default, the RDF 1.1
 suite has 126 matches and 40 expected rejections. The RDF 1.2 suite has
 29 matches and two expected rejections.
 
 The lexical serialization guidance in [RDF/XML 1.1 §7.2.17](https://www.w3.org/TR/rdf-syntax-grammar/#parseTypeLiteralPropertyElt)
 and [RDF/XML 1.2 §6.2.17](https://www.w3.org/TR/2026/WD-rdf12-xml-20261210/#parseTypeLiteralPropertyElt)
-is non-normative. The exclusive serialization option uses the shared
-`rdf-reasoning` XML 1.0 operation. This qualifies the four changed fixture
-lexical expectations without making exclusive canonicalization mandatory
-for all RDF/XML readers or using canonical bytes as XMLLiteral DOM identity.
+is non-normative. This qualifies the four changed fixture lexical expectations
+without using canonical text as XMLLiteral DOM identity.
+
+The three tests of OWL 2 with XML literals, `WebOnt-miscellaneous-202` to `-204`,
+and texts of libxml2 for some 330 literals are in `tests/xml_literals.rs`.
 
 ## RDF 1.2 draft comparison
 

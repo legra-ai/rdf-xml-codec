@@ -237,12 +237,7 @@ async fn attribute_defaults_are_applied() {
             ("http://n.example/base/x", "urn:e:note", "1 &\n'2'"),
             ("urn:y", "urn:e:kind", "a"),
             ("urn:y", "urn:e:note", "own \""),
-            (
-                "urn:y",
-                "urn:e:lit",
-                "<b c=\"x y\" xmlns:e=\"urn:e:\" \
-                 xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"></b>"
-            ),
+            ("urn:y", "urn:e:lit", "<b c=\"x y\"></b>"),
         ]
     );
 }

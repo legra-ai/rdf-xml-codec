@@ -1,6 +1,7 @@
 //! Per-document parser state driven by one XML event at a time.
 
 mod end;
+mod literal;
 #[cfg(not(feature = "document-writer"))]
 mod no_sights;
 mod ready;
@@ -15,7 +16,7 @@ use std::num::NonZeroUsize;
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
 use quick_xml::events::Event;
-use rdf_structural_model::{DatatypeOrigin, Literal, Subject, Term, Triple};
+use rdf_structural_model::Subject;
 
 use crate::base::Base;
 use crate::datatype::LastDatatype;
@@ -39,6 +40,8 @@ pub(crate) enum Progress {
     Reading,
     /// The event is not part of the graph.
     Omitted(Omission),
+    /// The event is the first one inside an XML literal.
+    XmlLiteral,
     Complete,
 }
 
@@ -198,8 +201,7 @@ impl Document {
 
     fn dispatch(&mut self, event: Event<'_>) -> Result<Progress, Error> {
         if let Some(Frame::XmlLiteral(_)) = self.frames.last() {
-            self.xml_literal(event)?;
-            return Ok(Progress::Reading);
+            return self.xml_literal(event);
         }
         match event {
             Event::Start(element) => self.start(&element)?,
@@ -260,44 +262,6 @@ impl Document {
             Event::Eof => return Err(Error::Syntax("missing or incomplete RDF root")),
         }
         Ok(Progress::Reading)
-    }
-
-    /// Apply an event inside an XML literal, apart from the events of the
-    /// graph, which are far more frequent.
-    #[inline(never)]
-    fn xml_literal(&mut self, event: Event<'_>) -> Result<(), Error> {
-        let config = &self.config;
-        let remaining_depth = config.max_depth.saturating_sub(self.frames.len());
-        let Some(Frame::XmlLiteral(literal)) = self.frames.last_mut() else {
-            unreachable!("XML literal frame is active");
-        };
-        if !literal.fragment.consume(
-            event,
-            &self.scopes,
-            config.max_literal_bytes,
-            remaining_depth,
-            config.max_depth,
-            &mut self.entities,
-        )? {
-            return Ok(());
-        }
-        let Some(Frame::XmlLiteral(literal)) = self.frames.pop() else {
-            unreachable!("XML literal frame is active");
-        };
-        if !literal.emit {
-            self.saw_property_end(None);
-            return Ok(());
-        }
-        let lexical = literal
-            .fragment
-            .finish(config.xml_literals, config.max_literal_bytes)?;
-        let object = Literal::typed(lexical, self.rdf.xml_literal())
-            .map_err(|_| Error::Syntax("invalid XML literal datatype"))?;
-        let statement = Triple::new(literal.subject, literal.predicate, Term::Literal(object));
-        self.saw_property_end(Some(&statement));
-        self.output
-            .statement(statement, Some(DatatypeOrigin::Implied), literal.identity);
-        Ok(())
     }
 
     /// Open a frame. The stack grows one frame at a time: its depth is

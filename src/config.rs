@@ -19,22 +19,34 @@ pub enum Syntax {
     Rdf12,
 }
 
-/// Lexical serialization of RDF/XML parse-type literals.
+/// How the text of an XML literal is written: the content of
+/// `rdf:parseType="Literal"`, and of a `parseType` that RDF/XML does not know.
 ///
 /// Both modes write text, attribute values, comments and processing
 /// instructions as canonical XML does: `&#x41;` is `A`, a CDATA section is
-/// escaped text, and a carriage return from a reference is `&#xD;`.
+/// escaped text, `<b/>` is `<b></b>`, and a carriage return from a reference
+/// is `&#xD;`. An `xml:lang` or `xml:base` around the literal is not in it.
 ///
-/// A namespace name may be an IRI with characters outside ASCII. Both modes
-/// keep it as it is, but a reasoner may report such a literal as ill-typed,
-/// because the value space of `rdf:XMLLiteral` admits URI references only.
+/// A namespace name may be an IRI with characters outside ASCII, or a relative
+/// one. Both modes keep it as it is, but a reasoner may report such a literal
+/// as ill-typed, because the value space of `rdf:XMLLiteral` admits absolute
+/// URI references only.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum XmlLiteralMode {
-    /// Serialize the fragment with its inherited namespace bindings, and keep
-    /// the order of attributes and namespace declarations of the source.
-    #[default]
+    /// Keep the attributes and namespace declarations of the source in their
+    /// order, and add all namespaces in scope to the outer elements.
+    ///
+    /// This is for literals that use prefixes in values, such as
+    /// `match="h:br"` in XSLT or `xsi:type="xsd:date"`: the other mode only
+    /// declares the prefixes of element and attribute names. The same XML has
+    /// another text in a document with other prefixes.
     PreserveNamespaces,
-    /// Apply exclusive XML 1.0 canonicalization with comments and an empty prefix list.
+    /// Write [exclusive canonical XML](https://www.w3.org/TR/2002/REC-xml-exc-c14n-20020718/)
+    /// with comments and an empty prefix list, as RDF/XML of 2004 asks for and
+    /// the W3C tests expect: an element declares the namespaces that its names
+    /// use, and attributes are sorted. The same XML has the same text in every
+    /// document.
+    #[default]
     ExclusiveCanonical,
 }
 
@@ -87,7 +99,7 @@ impl Config {
             max_id_bytes: None,
             max_prefix_bytes: None,
             syntax: Syntax::Rdf12,
-            xml_literals: XmlLiteralMode::PreserveNamespaces,
+            xml_literals: XmlLiteralMode::ExclusiveCanonical,
             encoding: None,
             memory: MemoryPlan::DEFAULT_PLAN,
             length_hint: None,
@@ -112,7 +124,8 @@ impl Config {
         self
     }
 
-    /// Select the lexical serialization of parse-type XML literals.
+    /// Select how the text of XML literals is written. By default it is
+    /// exclusive canonical XML.
     pub const fn with_xml_literals(mut self, mode: XmlLiteralMode) -> Self {
         self.xml_literals = mode;
         self

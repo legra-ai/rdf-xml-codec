@@ -36,6 +36,11 @@ impl<'a> QualifiedName<'a> {
         self.local
     }
 
+    /// Whether the name is that of a namespace declaration.
+    pub(crate) fn is_declaration(&self) -> bool {
+        self.prefix.unwrap_or(self.local) == "xmlns"
+    }
+
     /// Whether the name starts with the reserved `xml` letters, compared
     /// case-insensitively, which RDF/XML ignores on attributes.
     pub(crate) fn is_xml_reserved(&self) -> bool {
