@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BlankNodeId, DatatypeOrigin, Literal, LiteralFacets, LiteralMetadata, RDF_DIR_LANG_STRING,
-    RDF_LANG_STRING, Subject, Term, Triple,
+    BlankNodeId, DatatypeOrigin, DocumentPosition, Literal, LiteralFacets, LiteralMetadata,
+    RDF_DIR_LANG_STRING, RDF_LANG_STRING, Subject, Term, Triple,
 };
 
 use crate::Error;
@@ -258,6 +258,8 @@ pub(crate) struct XmlLiteral {
     pub(crate) predicate: Iri<String>,
     pub(crate) identity: StatementIdentity,
     pub(crate) fragment: xml_literal::Fragment,
+    /// Where its content starts, known from its second event on.
+    pub(crate) start: Option<DocumentPosition>,
 }
 
 pub(crate) struct Collection {

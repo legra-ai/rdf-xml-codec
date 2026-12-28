@@ -49,21 +49,29 @@ same error, so a small file cannot become gigabytes. The expanded attribute byte
 tag, with its defaults, also count against the XML event budget before expansion. Entities
 that refer to themselves are refused.
 
-The reader serializes `rdf:parseType="Literal"` and unrecognized parseType values as bounded `rdf:XMLLiteral` lexical forms with in-scope namespace bindings. This follows
-the namespace-preserving serialization in the [RDF 1.1 syntax guidance](https://www.w3.org/TR/rdf11-xml/#parseTypeLiteralPropertyElt).
-The characters are those of canonical XML: a reference gives its character
-(`&#x41;` is `A`) or the text of its entity, a CDATA section gives escaped
-text, and only `&`, `<`, `>` and a carriage return are written as references
-in text. Attributes and namespace declarations keep their order.
-Select `Config::with_xml_literals(XmlLiteralMode::ExclusiveCanonical)` to
-produce exclusive XML 1.0 canonical bytes with comments and an empty
-inclusive-prefix list. Both grammar versions can use this mode. It applies
-to parse-type content and can change the literal's lexical identity.
-Explicitly typed literal text retains its spelling. The reader checks the
-configured literal budget for the collected fragment and canonical output.
-The shared canonicalizer imposes its own input, depth, and node limits.
-A namespace name in an XML literal may be an IRI with characters outside ASCII.
-It is read and written as it is, but the value space of `rdf:XMLLiteral` admits
+The content of `rdf:parseType="Literal"`, and of a `parseType` that RDF/XML does not know, becomes an
+`rdf:XMLLiteral`. Its text is [exclusive canonical XML](https://www.w3.org/TR/2002/REC-xml-exc-c14n-20020718/)
+with comments and an empty prefix list, as RDF/XML of 2004 asks for and the W3C tests expect:
+
+- An element declares the namespaces that its name and the names of its attributes use, unless an element
+  around it in the literal has done so. Attributes are sorted.
+- A reference gives its character (`&#x41;` is `A`) or the text of its entity, and a CDATA section gives
+  escaped text. Only `&`, `<`, `>` and a carriage return are written as references in text.
+- `<b/>` is `<b></b>`. Comments and processing instructions stay. An `xml:lang` or `xml:base` around the
+  literal is not in it.
+
+So the same XML has the same text in every document: `<img src="a" alt="b"/>` and `<img alt="b" src="a"></img>` are
+one literal. What the literal loses is a prefix that it only uses in a value, such as `match="h:br"` in XSLT. For such
+documents, `Config::with_xml_literals(XmlLiteralMode::PreserveNamespaces)` adds all namespaces in scope to the outer
+elements, and keeps the order of attributes. The [RDF 1.1 text](https://www.w3.org/TR/rdf11-xml/#parseTypeLiteralPropertyElt)
+about this is informative and allows both.
+
+The text is written while the literal is read, within the literal budget. An element outside another repeats its
+declarations, so many small elements in a row with a long namespace name give a longer text than the source.
+`Error::XmlLiteralLimit` says where the literal starts if it does not fit.
+The text of a literal with an explicit `rdf:datatype` stays as it is.
+A namespace name in an XML literal may be an IRI with characters outside ASCII, or a relative one.
+It is read and written as it is, but the value space of `rdf:XMLLiteral` admits absolute
 URI references only, so a reasoner may report such a literal as ill-typed.
 The reader supports directional language-tagged literals using inherited
 `rdf:version` and `its:dir` for property text and attributes. Direction is
@@ -131,9 +139,9 @@ It expands `rdf:li` to numbered RDF container predicates with a counter
 scoped to the containing node. RDF 1.2 reserves `rdf:version` for syntax.
 The RDF 1.1 reader and writer support it as an ordinary predicate. The [W3C qualification inventory](tests/w3c/SOURCE.md)
 records 197 executed manifest entries across RDF 1.1 and the RDF 1.2
-additions. The same 197 entries also pass at the later W3C fixture revision
-with exclusive canonical serialization enabled, including four revised
-XML-literal graph expectations.
+additions. They pass at the later W3C fixture revision without settings, and at
+the first one with `XmlLiteralMode::PreserveNamespaces`: four expectations with XML
+literals differ.
 
 ```rust
 use std::num::NonZeroUsize;
@@ -295,9 +303,9 @@ blank nodes nested where they are used.
 - `PropertyNamespaces` and `DocumentPrefixes` collect the prefixes: those of
   the source (`Config::with_declared_prefixes`) and those the layout adds.
 - What rdf-toolkit would change or leave out is a `DocumentError`.
-- `rdf:parseType="Literal"` is written as an escaped `rdf:XMLLiteral`. Read
-  with `XmlLiteralMode::ExclusiveCanonical` to get the namespaces that
-  rdf-toolkit writes in it. It keeps the source's order of attributes and drops
+- `rdf:parseType="Literal"` is written as an escaped `rdf:XMLLiteral`. By
+  default the reader gives it the namespaces that rdf-toolkit writes in it.
+  rdf-toolkit keeps the source's order of attributes and drops
   comments there; this crate does neither.
 
 `NOTICE.md` has the licence of rdf-toolkit.
@@ -410,7 +418,7 @@ document and come on top of it:
 | --- | --- |
 | An XML event (tag, text, comment, DOCTYPE) longer than the input buffer, which grows by doubling to hold it and returns to its planned size once two reads in a row no longer need more | `with_state_limits`, 128 KiB per event by default |
 | The decoded attributes of the current start tag | the same event limit, after entity expansion |
-| Literal text and XML literals being collected | `with_state_limits`, 1 MiB per literal by default; exclusive canonicalization needs further copies |
+| Literal text and XML literals being collected | `with_state_limits`, 1 MiB per literal by default |
 | State of the open elements: names, subjects, predicates, contexts, namespace declarations, triple terms | `with_max_depth`, 64 elements by default, each within the event limit; `with_triple_nesting_limit`, 128 triple terms by default |
 | Entity declarations | 1 MiB of expanded text per document, fixed |
 | All `rdf:ID` values seen | their bytes: `with_max_id_bytes`, by default the document byte budget; the set itself adds 80 bytes or more per ID, which are not counted |

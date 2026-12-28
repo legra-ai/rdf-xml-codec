@@ -74,16 +74,12 @@ fn first_of<const N: usize>(bytes: &[u8], wanted: [u8; N]) -> usize {
 /// Canonical XML text, refused beyond the limit of each call.
 #[derive(Default)]
 pub(super) struct CanonicalText {
-    // bounded: element-level XML literal canonicalization needs the whole
-    // fragment; it is refused beyond the configured literal byte budget.
+    // bounded: a literal is one term; its text is refused beyond the
+    // configured literal byte budget.
     text: String,
 }
 
 impl CanonicalText {
-    pub(super) fn as_str(&self) -> &str {
-        &self.text
-    }
-
     pub(super) fn into_string(self) -> String {
         self.text
     }
@@ -226,7 +222,7 @@ mod tests {
                     for place in [Place::Content, Place::Attribute] {
                         let mut written = CanonicalText::default();
                         written.escaped(&text, place, usize::MAX).unwrap();
-                        assert_eq!(written.as_str(), expected(&text, place));
+                        assert_eq!(written.text, expected(&text, place));
                     }
                 }
             }
@@ -270,7 +266,7 @@ mod tests {
             assert!(written.character_data(text, length - 1).is_err());
             let mut written = CanonicalText::default();
             written.character_data(text, length).unwrap();
-            assert_eq!(written.as_str().len(), length);
+            assert_eq!(written.text.len(), length);
         }
     }
 }

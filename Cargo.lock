@@ -240,18 +240,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "datalog-structural-model"
-version = "3.2.59"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c39b04e846ef08f86af2adea6fcd65323be335f4ee9308cb12349216ff0e06af"
-dependencies = [
- "blake3",
- "rhusky",
- "rustc-hash",
- "serde",
-]
-
-[[package]]
 name = "decorum"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -841,16 +829,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "num-bigint"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
-dependencies = [
- "num-integer",
- "num-traits",
-]
-
-[[package]]
 name = "num-complex"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1317,21 +1295,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rdf-reasoning"
-version = "2.23.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e8b873499539485c2fe2d40c1c01c7e6e885a480533b3428e2b3182465165d3"
-dependencies = [
- "datalog-structural-model",
- "iri-rfc3987",
- "quick-xml 0.43.0",
- "rhusky",
- "serde",
- "serde_json",
- "xsd-datatypes",
-]
-
-[[package]]
 name = "rdf-structural-model"
 version = "0.7.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1363,7 +1326,6 @@ dependencies = [
  "quick-xml 0.43.0",
  "rdf-canonical-form",
  "rdf-reader-rdfxml",
- "rdf-reasoning",
  "rdf-structural-model",
  "rio_api",
  "rio_xml",
@@ -1992,7 +1954,7 @@ checksum = "89c126c7dd9cc173bcb75fd7c3ad950d02ff128894bbe90607262bfb5c947dbd"
 dependencies = [
  "decorum",
  "half",
- "num-bigint 0.4.8",
+ "num-bigint",
  "num-complex",
  "num-integer",
  "num-rational",
@@ -2146,17 +2108,6 @@ dependencies = [
  "strum",
  "strum_macros",
  "valuand",
-]
-
-[[package]]
-name = "xsd-datatypes"
-version = "0.1.0-alpha.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aad474fd73e5f11e208f09a0aa6a995a3a10791607570409b0f0aed65ec7817c"
-dependencies = [
- "num-bigint 0.5.1",
- "rhusky",
- "serde",
 ]
 
 [[package]]

@@ -310,6 +310,10 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
                     }
                     self.omissions.add(omission, self.source.position());
                 }
+                Ok(Some(Progress::XmlLiteral)) => {
+                    self.source.count();
+                    self.document.start_xml_literal(self.source.position());
+                }
                 Ok(None) => return Poll::Pending,
                 Err(error) => return Poll::Ready(Err(self.fail(error))),
             }
@@ -326,6 +330,10 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
 
     fn fail(&mut self, error: Error) -> Error {
         self.state = State::Failed;
+        let error = match error {
+            Error::LiteralLimit { .. } => self.document.locate(error, self.source.position()),
+            error => error,
+        };
         self.failed_at = error.is_in_document().then(|| {
             if error.is_at_start() {
                 DocumentPosition::START

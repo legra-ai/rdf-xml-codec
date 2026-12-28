@@ -283,33 +283,53 @@ impl NamespaceScopes {
         ))
     }
 
-    /// Check that an element name of an XML literal expands to an IRI;
-    /// unprefixed names take the default namespace, if there is one.
-    pub(crate) fn check_element(&self, name: QName<'_>) -> Result<(), Error> {
+    /// The declaration that an element name of an XML literal uses, which must
+    /// expand to an IRI. A name without a prefix uses the innermost one of the
+    /// default namespace, also if that undeclares it.
+    pub(crate) fn element_declaration(&self, name: QName<'_>) -> Result<Option<usize>, Error> {
         let name = QualifiedName::parse(name)?;
-        let prefix = match name.prefix() {
-            Some(prefix) => prefix,
-            None if self.binding("").is_some() => "",
-            None => return Ok(()),
-        };
-        self.expanded_parts(prefix, name.local()).map(drop)
+        match name.prefix() {
+            Some(prefix) => self.name_declaration(prefix, name.local()).map(Some),
+            None if self.binding("").is_some() => self.name_declaration("", name.local()).map(Some),
+            None => Ok(self.declarations.find("")),
+        }
     }
 
-    /// The namespace and the local name of the prefixed name
-    /// `prefix:local`, both checked as `NCName`s before. The IRI of the two
-    /// is only made when it could be invalid or must be resolved.
-    pub(crate) fn expanded_parts<'a>(
-        &'a self,
-        prefix: &str,
-        local: &'a str,
-    ) -> Result<(Cow<'a, str>, &'a str), Error> {
+    /// The declaration that the name `prefix:local` of an XML literal uses,
+    /// both parts checked as `NCName`s before. The IRI of the two is only made
+    /// when it could be invalid or must be resolved.
+    pub(crate) fn name_declaration(&self, prefix: &str, local: &str) -> Result<usize, Error> {
         if let Some(index) = self.declarations.find(prefix)
-            && let Some(namespace) = self.declarations.at(index).namespace_before(local)
+            && self
+                .declarations
+                .at(index)
+                .namespace_before(local)
+                .is_some()
         {
-            return Ok((Cow::Borrowed(namespace), local));
+            return Ok(index);
         }
-        let (name, _) = self.expand_at(prefix, local)?;
-        Ok((Cow::Owned(name.namespace().to_owned()), local))
+        self.expand_at(prefix, local).map(|(_, index)| index)
+    }
+
+    /// The namespace name of a declaration as it is written, or `None` if it
+    /// undeclares the default namespace.
+    pub(crate) fn namespace_of(&self, declaration: usize) -> Option<&str> {
+        self.declarations.at(declaration).namespace()
+    }
+
+    /// The prefix of a declaration; empty for the default namespace.
+    pub(crate) fn label_of(&self, declaration: usize) -> &str {
+        self.declarations.at(declaration).label().as_str()
+    }
+
+    /// Whether a declaration is one of the `xml` prefix, which needs none.
+    pub(crate) fn is_predeclared(&self, declaration: usize) -> bool {
+        self.label_of(declaration) == "xml"
+    }
+
+    /// The next outer declaration of the same prefix.
+    pub(crate) fn hidden_by(&self, declaration: usize) -> Option<usize> {
+        self.declarations.hidden_by(declaration)
     }
 
     /// Expand a name and report the index of the declaration it used.

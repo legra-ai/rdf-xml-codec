@@ -251,8 +251,9 @@ async fn qualify(
 ) -> BTreeMap<String, &'static str> {
     let suite = FixtureSuite::new(revision, current);
     let manifest = suite.manifest(revision);
+    // The present expectations are those of a reader without settings.
     let literals = if current {
-        XmlLiteralMode::ExclusiveCanonical
+        XmlLiteralMode::default()
     } else {
         XmlLiteralMode::PreserveNamespaces
     };
@@ -322,7 +323,7 @@ async fn qualifies_pinned_manifests() {
 }
 
 #[tokio::test]
-async fn qualifies_current_manifests_with_exclusive_canonical_literals() {
+async fn qualifies_current_manifests_by_default() {
     let mut unexpected = Vec::new();
     for (revision, count) in [("rdf11", 166), ("rdf12", 31)] {
         for (name, result) in qualify(revision, count, true).await {

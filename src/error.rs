@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use rdf_structural_model::DocumentPosition;
 use xml_input::{DoctypeError, EncodingError, ReadError};
 
 /// A terminal read failure.
@@ -28,8 +29,23 @@ pub enum Error {
     EventLimit { limit: usize },
     #[error("RDF/XML lexical literal exceeds the {limit}-byte budget")]
     LiteralLimit { limit: usize },
-    #[error("RDF/XML literal canonicalization failed: {0}")]
-    XmlCanonical(#[from] rdf_reasoning::RdfXmlCanonicalError),
+    /// The text of an XML literal is longer than the limit for one literal.
+    /// It can be longer than its source, because each element outside another
+    /// one declares the namespaces that it uses, and references are expanded.
+    /// [`Config::with_state_limits`](crate::Config::with_state_limits) sets
+    /// the limit.
+    #[error(
+        "the text of the XML literal that starts in line {} (byte {}), written as canonical XML, \
+         is longer than the limit of {limit} bytes; Config::with_state_limits can raise it",
+        start.line(),
+        start.byte_offset()
+    )]
+    XmlLiteralLimit {
+        limit: usize,
+        /// Where the content of the literal starts. The reader's
+        /// `error_position` is where its text became too long.
+        start: DocumentPosition,
+    },
     #[error("RDF/XML input exceeds the {limit}-element nesting budget")]
     DepthLimit { limit: usize },
     #[error("RDF/XML triple terms nest deeper than {limit}")]

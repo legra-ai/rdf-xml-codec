@@ -158,7 +158,8 @@ impl Document {
                 subject,
                 predicate,
                 identity,
-                fragment: xml_literal::Fragment::default(),
+                fragment: xml_literal::Fragment::new(self.config.xml_literals),
+                start: None,
             })));
         } else if parse_type == "Collection" {
             self.push_frame(Frame::Collection(Box::new(Collection {

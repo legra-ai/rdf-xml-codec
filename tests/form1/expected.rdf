@@ -60,7 +60,7 @@
         </ex:says>
         <ex:text>a &lt; b &amp; "c" &gt; 'd'
 	second line&#xD;&#x85;&#xFEFF;</ex:text>
-        <ex:xml rdf:datatype="http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral">&lt;b xmlns:unused="http://unused.example/" xmlns="http://default.example/" xmlns:ex="http://example.org/" xmlns:it="http://www.w3.org/2005/11/its" xmlns:owl="http://www.w3.org/2002/07/owl#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"&gt;bold&lt;/b&gt;</ex:xml>
+        <ex:xml rdf:datatype="http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral">&lt;b xmlns="http://default.example/"&gt;bold&lt;/b&gt;</ex:xml>
     </rdf:Description>
 
     <rdf:Description rdf:nodeID="c98bc2e62eae427a2">

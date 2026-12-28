@@ -542,7 +542,7 @@ async fn rejects_duplicate_resolved_node_ids() {
 #[tokio::test]
 async fn xml_literal_obeys_depth_and_serialized_byte_limits() {
     let xml = br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:example:">
-      <rdf:Description rdf:about="urn:s"><e:p rdf:parseType="Literal"><b/></e:p></rdf:Description>
+      <rdf:Description rdf:about="urn:s"><e:p rdf:parseType="Literal"><e:b/></e:p></rdf:Description>
     </rdf:RDF>"#;
     let limited = config(xml.len()).with_state_limits(
         NonZeroUsize::new(1024).unwrap(),
@@ -550,7 +550,7 @@ async fn xml_literal_obeys_depth_and_serialized_byte_limits() {
     );
     assert!(matches!(
         read_all(xml.as_slice(), &limited).await,
-        Err(Error::LiteralLimit { limit: 16 })
+        Err(Error::XmlLiteralLimit { limit: 16, .. })
     ));
     let limited = config(xml.len()).with_max_depth(NonZeroUsize::new(3).unwrap());
     assert!(matches!(
@@ -807,28 +807,11 @@ async fn canonical_output_obeys_the_literal_budget_before_emission() {
     ] {
         let config = config.clone().with_xml_literals(mode);
         let result = read_first(input.as_bytes(), &config).await;
-        assert!(matches!(result, Err(Error::LiteralLimit { limit: 256 })));
+        assert!(matches!(
+            result,
+            Err(Error::XmlLiteralLimit { limit: 256, .. })
+        ));
     }
-}
-
-#[tokio::test]
-async fn canonical_namespace_refusal_is_reported_before_emission() {
-    use rdf_xml_codec::XmlLiteralMode;
-
-    let input = br#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:e="urn:ex:" rdf:about="urn:s">
-      <e:p rdf:parseType="Literal"><x xmlns:u="relative"><u:y/></x></e:p>
-    </rdf:Description>"#;
-    let result = read_first(
-        input.as_slice(),
-        &config(4096).with_xml_literals(XmlLiteralMode::ExclusiveCanonical),
-    )
-    .await;
-    assert!(matches!(
-        result,
-        Err(Error::XmlCanonical(
-            rdf_reasoning::RdfXmlCanonicalError::RelativeNamespace
-        ))
-    ));
 }
 
 #[tokio::test]
