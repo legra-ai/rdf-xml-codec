@@ -110,3 +110,15 @@ async fn every_read_gives_the_same_labels() {
     let text = followed_by(&BTreeSet::from(["_-1".to_owned()]));
     assert_eq!(read(&text).await, read(&text).await);
 }
+
+/// An `NCName` may end with a dot, but no label of Turtle or N-Triples may.
+#[tokio::test]
+async fn a_node_id_that_ends_with_a_dot_gets_a_label_that_turtle_can_write() {
+    let plain = labels(&read(&followed_by(&BTreeSet::new())).await);
+    let first = read(&followed_by(&BTreeSet::from(["a.".to_owned()]))).await;
+    let mut expected = plain;
+    expected.insert("_-x612e".to_owned());
+    assert_eq!(labels(&first), expected);
+    let again = read(&write(&first).await).await;
+    assert_eq!(numbered(&again), numbered(&first));
+}

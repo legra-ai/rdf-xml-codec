@@ -7,7 +7,7 @@ use common::read_all;
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BlankNodeId, Subject, Term, Triple};
+use rdf_structural_model::{BlankNodeId, BlankNodeLabel, Subject, Term, Triple};
 use rdf_xml_codec::{Config, WriteError, Writer};
 
 fn iri(text: &str) -> Iri<String> {
@@ -30,14 +30,17 @@ fn writer() -> Writer<Vec<u8>> {
 #[tokio::test]
 async fn valid_labels_are_written_unchanged_in_every_position() {
     let labels = ["x", "_anon0", "a.b-c", "é", "a."];
-    let mut triples = Vec::new();
-    for label in labels {
-        let plain = link(blank(label), Term::BlankNode(blank(label)));
-        triples.push(link(blank("s"), Term::triple(plain.clone())));
-        triples.push(plain);
-    }
+    let triples = |name: fn(&str) -> String| {
+        let mut triples = Vec::new();
+        for label in labels.map(name) {
+            let plain = link(blank(&label), Term::BlankNode(blank(&label)));
+            triples.push(link(blank("s"), Term::triple(plain.clone())));
+            triples.push(plain);
+        }
+        triples
+    };
     let mut writer = writer();
-    for triple in &triples {
+    for triple in &triples(str::to_owned) {
         writer.write(triple).await.unwrap();
     }
     let output = writer.finish().await.unwrap();
@@ -51,7 +54,9 @@ async fn valid_labels_are_written_unchanged_in_every_position() {
         iri("urn:base"),
         NonZeroUsize::new(output.len()).unwrap(),
     );
-    assert_eq!(read_all(output.as_slice(), &config).await.unwrap(), triples);
+    // The reader changes `a.`, which Turtle can't write.
+    let read = triples(|label| BlankNodeLabel::Document(label).to_string());
+    assert_eq!(read_all(output.as_slice(), &config).await.unwrap(), read);
 }
 
 #[tokio::test]

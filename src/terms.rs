@@ -58,7 +58,8 @@ pub(crate) fn blank(config: &Config, id: &str) -> Result<BlankNodeId, Error> {
     if LocalGrammar::NcName.validate(id).is_err() {
         return Err(Error::Syntax("invalid rdf:nodeID"));
     }
-    let label = if BlankNodeLabel::is_reserved(id) {
+    // The one `NCName` that Turtle and N-Triples can't write ends with a dot.
+    let label = if BlankNodeLabel::is_reserved(id) || id.ends_with('.') {
         BlankNodeLabel::Document(id).to_string()
     } else {
         id.to_owned()
@@ -170,5 +171,46 @@ impl IdRegistry {
         self.bytes += length;
         self.ids.insert(identity.clone());
         Ok(identity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+
+    use iri_namespace::LocalGrammar;
+    use iri_rfc3987::Iri;
+    use rdf_structural_model::BlankNodeLabel;
+
+    use super::blank;
+    use crate::Config;
+
+    /// The short question that `blank` asks is the whole rule: each character
+    /// is tried at the start, in the middle and at the end of an identifier.
+    #[test]
+    fn a_node_id_gets_the_label_of_the_shared_rule() {
+        let scope = Iri::parse_owned("urn:scope".to_owned()).unwrap();
+        let config = Config::without_base(scope, NonZeroUsize::MIN);
+        let mut names = 0;
+        for character in '\0'..=char::MAX {
+            for id in [
+                format!("{character}a"),
+                format!("a{character}a"),
+                format!("a{character}"),
+                format!("_{character}"),
+            ] {
+                if LocalGrammar::NcName.validate(&id).is_err() {
+                    assert!(blank(&config, &id).is_err(), "{id:?}");
+                    continue;
+                }
+                names += 1;
+                let node = blank(&config, &id).unwrap();
+                let rule = BlankNodeLabel::Document(&id).to_string();
+                assert_eq!(node.label(), rule, "{id:?}");
+                let kept = !id.starts_with("_-") && !id.ends_with('.');
+                assert_eq!(rule == id, kept, "{id:?}");
+            }
+        }
+        assert!(names > 3_000_000, "{names}");
     }
 }
