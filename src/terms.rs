@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use iri_namespace::LocalGrammar;
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, Subject, Term, Triple};
+use rdf_structural_model::{BlankNodeId, BlankNodeLabel, Subject, Term, Triple};
 
 use crate::base::Base;
 use crate::{Config, Error};
@@ -48,48 +48,22 @@ pub(crate) fn lent_term(term: &Term) -> Term<&str> {
 pub(crate) fn fresh_blank(config: &Config, counter: &mut usize) -> Result<BlankNodeId, Error> {
     // Each generated identity consumes at least one byte of the document.
     *counter += 1;
-    BlankNodeId::try_new(config.scope.clone(), generated_label(*counter))
+    let mut label = String::new();
+    BlankNodeLabel::Anonymous(*counter as u64).push_onto(&mut label);
+    BlankNodeId::try_new(config.scope.clone(), label)
         .map_err(|_| Error::Syntax("invalid blank node label"))
-}
-
-/// How the document introduced the node that [`fresh_blank`] or [`blank`]
-/// labelled `label`.
-pub(crate) fn blank_origin(label: &str) -> BlankNodeOrigin {
-    if label.starts_with(GENERATED) {
-        BlankNodeOrigin::Anonymous
-    } else {
-        BlankNodeOrigin::Labelled
-    }
-}
-
-/// What generated labels start with. An explicit `rdf:nodeID` is an `NCName`
-/// and cannot begin with a digit.
-const GENERATED: char = '0';
-
-/// [`GENERATED`] followed by the decimal counter, written without the formatter.
-fn generated_label(counter: usize) -> String {
-    let mut digits = [0u8; 20];
-    let mut rest = counter;
-    let mut start = digits.len();
-    loop {
-        start -= 1;
-        digits[start] = b'0' + (rest % 10) as u8;
-        rest /= 10;
-        if rest == 0 {
-            break;
-        }
-    }
-    let mut label = String::with_capacity(1 + digits.len() - start);
-    label.push(GENERATED);
-    label.extend(digits[start..].iter().map(|&digit| char::from(digit)));
-    label
 }
 
 pub(crate) fn blank(config: &Config, id: &str) -> Result<BlankNodeId, Error> {
     if LocalGrammar::NcName.validate(id).is_err() {
         return Err(Error::Syntax("invalid rdf:nodeID"));
     }
-    BlankNodeId::try_new(config.scope.clone(), id.to_owned())
+    let label = if BlankNodeLabel::is_reserved(id) {
+        BlankNodeLabel::Document(id).to_string()
+    } else {
+        id.to_owned()
+    };
+    BlankNodeId::try_new(config.scope.clone(), label)
         .map_err(|_| Error::Syntax("invalid blank node label"))
 }
 
