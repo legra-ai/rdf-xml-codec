@@ -1325,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "rdf-xml-codec"
-version = "0.0.55"
+version = "0.0.56"
 dependencies = [
  "borrow-or-share",
  "encoding_rs",
