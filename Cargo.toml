@@ -33,7 +33,7 @@ rdf-canonical-form = { version = "0.0.19", optional = true }
 quick-xml = "0.43.0"
 memchr = "2.8.0"
 tokio = { version = "1", features = ["io-util"] }
-xml-input = "0.0.4"
+xml-input = "0.0.5"
 
 [dev-dependencies]
 encoding_rs = "0.8.44"
