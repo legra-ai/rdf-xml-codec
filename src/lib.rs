@@ -27,6 +27,8 @@ mod emission;
 mod error;
 #[cfg(feature = "document-writer")]
 mod form1;
+#[cfg(feature = "format")]
+mod format;
 mod frame;
 mod language_contexts;
 mod local_entities;
@@ -51,6 +53,8 @@ pub use document_writer::{
 pub use error::Error;
 #[cfg(feature = "document-writer")]
 pub use form1::{Form1Error, Form1StartComments, Form1Writer};
+#[cfg(feature = "format")]
+pub use format::{RdfXmlFormat, RdfXmlTriples};
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use ordinal::NodeOrdinal;
 pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};
