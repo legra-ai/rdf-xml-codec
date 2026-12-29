@@ -317,9 +317,14 @@ blank nodes nested where they are used.
   into its own store, and most triples then take fewer allocations.
 - `RdfXmlReader::blank_node_origin` tells whether the document labelled a blank
   node (`rdf:nodeID`) or its syntax implied it: a node element without
-  identifier, `rdf:parseType="Resource"`, a collection cell and so on. The labels
-  of implied nodes cannot be written in a document, so a document's own labels
-  never meet one.
+  identifier, `rdf:parseType="Resource"`, a collection cell and so on. An implied
+  node gets a label such as `_-1`, which every RDF syntax can write. The labels of
+  the document stay as they are, with two exceptions. One that starts with `_-` gets
+  `_-d` in front, so it never meets the label of an implied node. One that ends with
+  a dot is written in hexadecimal (`a.` is `_-x612e`), because Turtle and N-Triples
+  don't allow that dot. A program that must give the same file again when it reads
+  its own output doesn't keep the labels of implied nodes, but numbers them itself:
+  see `BlankNodeLabel` in `rdf-structural-model`.
 - `RdfXmlReader::datatype_origin` tells whether the document gave the datatype of
   the last triple's literal with `rdf:datatype`, or its syntax implied it. RDF
   counts a plain string and one of type `xsd:string` as one term, so the triple

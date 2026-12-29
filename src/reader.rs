@@ -6,7 +6,7 @@ use borrow_or_share::Bos;
 use iri_namespace::PrefixLabel;
 use iri_rfc3987::IriRef;
 use rdf_structural_model::{
-    BlankNodeId, BlankNodeOrigin, DatatypeOrigin, DocumentPosition, Triple,
+    BlankNodeId, BlankNodeLabel, BlankNodeOrigin, DatatypeOrigin, DocumentPosition, Triple,
 };
 use tokio::io::AsyncRead;
 use xml_input::{CharacterEncoding, Utf8Source};
@@ -16,7 +16,6 @@ pub(crate) use self::omissions::Omission;
 pub use self::{lent::LentTriple, omissions::Omissions};
 
 use crate::document::{Document, Held, Progress, Pulled};
-use crate::terms::blank_origin;
 use crate::tokenizer::Tokenizer;
 use crate::{Config, Error, NodeOrdinal, ReaderBuffers};
 
@@ -150,13 +149,13 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
     /// without identifier, `rdf:parseType="Resource"`, property attributes
     /// on an empty property element, a cell of a collection and an annotation
     /// without a name give [`BlankNodeOrigin::Anonymous`]. The reader gives
-    /// these a label that no document can write. The answer has no meaning
+    /// these a label that no labelled node gets. The answer has no meaning
     /// for a node of another reader or one that was relabelled.
     pub fn blank_node_origin<T>(&self, blank: &BlankNodeId<T>) -> BlankNodeOrigin
     where
         T: Bos<str> + AsRef<str>,
     {
-        blank_origin(blank.label())
+        BlankNodeLabel::origin(blank.label())
     }
 
     /// Whether the document gave the datatype of the literal in the triple

@@ -1,11 +1,10 @@
 //! The handle a pull lends: the triple stays in the reader until it is read.
 
 use borrow_or_share::Bos;
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatatypeOrigin, Triple};
+use rdf_structural_model::{BlankNodeId, BlankNodeLabel, BlankNodeOrigin, DatatypeOrigin, Triple};
 
 use crate::NodeOrdinal;
 use crate::document::Document;
-use crate::terms::blank_origin;
 
 /// One triple lent by [`super::RdfXmlReader::lend_triple`], valid until the
 /// next pull.
@@ -47,6 +46,6 @@ impl<'a> LentTriple<'a> {
     where
         T: Bos<str> + AsRef<str>,
     {
-        blank_origin(blank.label())
+        BlankNodeLabel::origin(blank.label())
     }
 }
