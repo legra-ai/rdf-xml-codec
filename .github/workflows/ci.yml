@@ -112,7 +112,7 @@ jobs:
           rustflags: -D warnings
       - run: cargo fmt --all -- --check
       - run: cargo test --locked --all-targets
-      - run: cargo test --locked --features document-writer --test document_writer --test form1
+      - run: cargo test --locked --all-features --test document_writer --test form1 --test format
       - run: cargo test --locked --doc
       - run: python3 scripts/test_grapharch_pages.py
       - run: python3 scripts/test_package.py
@@ -136,7 +136,7 @@ jobs:
           toolchain: 1.99.1
           rustflags: -D warnings
       - run: cargo test --locked --tests
-      - run: cargo test --locked --features document-writer --test document_writer --test form1
+      - run: cargo test --locked --all-features --test document_writer --test form1 --test format
       - run: cargo test --locked --doc
 
   publish:

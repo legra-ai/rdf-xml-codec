@@ -359,6 +359,20 @@ blank nodes nested where they are used.
 - `Writer::flush` flushes the sink between statements. The newest node element
   stays open.
 
+## As a format for any program
+
+A loader or a validator that takes any `OntologyFormat` of `owl-structural-model`
+needs no codec of its own. With the feature `format`, `RdfXmlFormat` gives the triples of
+RDF/XML documents, and `RdfFormat` of `owl-rdf-mapping` makes an ontology of them:
+
+```toml
+rdf-xml-codec = { version = "0.0", features = ["format"] }
+```
+
+This crate depends on no mapping to OWL. An error has its line, and the error of
+this crate as its cause. One of the kind `Limit` is about a valid document that needs
+more room, and one of the kind `Source` about the bytes that could not be read.
+
 ## Memory
 
 `Config::with_memory_budget` sets how many bytes the reader may hold in its
