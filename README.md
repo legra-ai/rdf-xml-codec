@@ -405,6 +405,8 @@ rdf-xml-codec = { version = "0.0", features = ["format"] }
 This crate depends on no mapping to OWL. An error has its line, and the error of
 this crate as its cause. One of the kind `Limit` is about a valid document that needs
 more room, and one of the kind `Source` about the bytes that could not be read.
+`PassedOver::rdf_xml_losses` has the number of [losses](#losses), and what and where the
+first one is.
 
 ## Memory
 

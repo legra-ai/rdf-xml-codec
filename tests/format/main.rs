@@ -74,6 +74,38 @@ async fn it_gives_the_triples_of_the_document_at_its_location() {
     assert_ne!(node(&here), node(&there));
 }
 
+/// The sentence about what `document` loses after its last triple.
+async fn passed_over(document: &str) -> (u64, String) {
+    let location = location("file:///shop");
+    let mut input = FormatInput::new(text(document), &location, DocumentSyntax::RdfXml);
+    let mut reader = RdfXmlFormat.triples(&mut input).await.unwrap();
+    while reader.next_triple().await.unwrap().is_some() {}
+    let left = reader.passed_over();
+    (left.rdf_xml_losses.count(), left.to_string())
+}
+
+#[tokio::test]
+async fn what_the_triples_leave_out_is_told() {
+    let term = "<rdf:Description rdf:about=\"urn:e:b\"><e:p rdf:parseType=\"Triple\"/>\n\
+                <e:q rdf:datatype=\"urn:e:d\" xml:lang=\"en\">1</e:q></rdf:Description>";
+    assert_eq!(
+        passed_over(&format!("{SHOP}{term}{END}")).await,
+        (
+            2,
+            "2 parts of the RDF/XML were left out, the first is a triple term without \
+             rdf:version=\"1.2\" in line 4"
+                .to_owned()
+        )
+    );
+    // More than the reader keeps are counted all the same.
+    let many = "<e:p rdf:parseType=\"Triple\"/>".repeat(1_000);
+    let many = format!("{SHOP}<rdf:Description>{many}</rdf:Description>{END}");
+    assert_eq!(passed_over(&many).await.0, 1_000);
+    // A comment is not part of an ontology.
+    let comment = format!("{SHOP}<!-- a --><?b c?>{END}");
+    assert_eq!(passed_over(&comment).await.1, "everything was read");
+}
+
 #[tokio::test]
 async fn an_error_has_its_line_and_the_error_of_the_codec() {
     let document = format!("{SHOP}<e:a rdf:about=\"urn:e:b\"></e:b>{END}");
