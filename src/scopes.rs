@@ -354,23 +354,29 @@ impl NamespaceScopes {
             .unescape(local)
             .map_err(|error| Error::Name(error.into()))?;
         let length = namespace.len() + suffix.as_str().len();
-        self.base.check_length(length)?;
+        // The colon counts too, except in a name without a prefix.
+        let written = prefix.len() + usize::from(!prefix.is_empty()) + local.len();
+        self.base.check_length(length, written)?;
         let mut text = String::with_capacity(length);
         text.push_str(namespace);
         text.push_str(suffix.as_str());
         let iri = if scoped.is_absolute() {
             Iri::parse_owned(text).map_err(|(_, text)| ExpansionError::InvalidIri { text })?
         } else {
-            self.resolve(text)?
+            self.resolve(text, written)?
         };
         Ok((ExpandedName::expanded(iri, local)?, declaration))
     }
 
     /// Resolve a namespace-relative name against the document base.
-    fn resolve(&self, text: String) -> Result<Iri<String>, Error> {
-        self.base.resolve(&text).map_err(|error| match error {
-            Error::RelativeIri { .. } | Error::IriLimit { .. } => error,
-            _ => ExpansionError::InvalidIri { text }.into(),
-        })
+    fn resolve(&self, text: String, written: usize) -> Result<Iri<String>, Error> {
+        self.base
+            .resolve_written(&text, written)
+            .map_err(|error| match error {
+                Error::RelativeIri { .. } | Error::IriLimit { .. } | Error::BaseLimit { .. } => {
+                    error
+                }
+                _ => ExpansionError::InvalidIri { text }.into(),
+            })
     }
 }

@@ -49,7 +49,9 @@ pub(super) struct ExclusiveTags {
     marks: Vec<Mark>,
     /// The innermost declaration of each prefix that holds. The declarations
     /// that the text does not have are never looked at, however many there are.
-    // bounded: at most one entry for each of `marks`.
+    // bounded: at most one entry for each of `marks`. Its prefix is a second
+    // copy of one that `HeldText` counts with its declaration, so with these
+    // the text takes less than twice the limit.
     innermost: HashMap<Box<str>, usize>,
     /// Those that the start tag being written needs.
     // bounded: the prefixes of one start tag; the allocation is reused.

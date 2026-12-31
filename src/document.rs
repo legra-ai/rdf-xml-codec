@@ -105,7 +105,7 @@ impl Document {
     pub(crate) fn new(mut config: Config, buffers: DocumentBuffers) -> Self {
         let ids = IdRegistry::new(config.max_id_bytes.unwrap_or(config.max_bytes).get());
         let scopes = NamespaceScopes::new(
-            Base::of_document(config.base.take(), config.max_event_bytes),
+            Base::of_document(config.base.take(), config.iri_limits()),
             config.memory_plan().name_cache,
             config.max_prefix_bytes.map(NonZeroUsize::get),
             HeldText::new(config.nested_text_limit()),

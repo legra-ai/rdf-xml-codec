@@ -8,6 +8,7 @@ use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 
 use xml_input::CharacterEncoding;
 
+use crate::base::IriLimits;
 use crate::budget::MemoryPlan;
 use crate::emission::MAX_TRIPLE_TERMS;
 use crate::held::HeldText;
@@ -62,6 +63,7 @@ pub struct Config {
     pub(crate) max_depth: usize,
     pub(crate) triple_nesting: usize,
     max_nested_text: Option<NonZeroUsize>,
+    max_resolved_iri: Option<NonZeroUsize>,
     pub(crate) max_id_bytes: Option<NonZeroUsize>,
     pub(crate) max_prefix_bytes: Option<NonZeroUsize>,
     pub(crate) syntax: Syntax,
@@ -99,6 +101,7 @@ impl Config {
             max_depth: 64,
             triple_nesting: Self::MAX_TRIPLE_NESTING,
             max_nested_text: None,
+            max_resolved_iri: None,
             max_id_bytes: None,
             max_prefix_bytes: None,
             syntax: Syntax::Rdf12,
@@ -174,6 +177,27 @@ impl Config {
         match self.max_nested_text {
             Some(bytes) => bytes.get(),
             None => HeldText::default_limit(self.max_event_bytes),
+        }
+    }
+
+    /// Allow an IRI that is longer than it is written, because of a prefix or the
+    /// base, `bytes`. A longer one is refused with
+    /// [`Error::IriLimit`](crate::Error::IriLimit). When the base itself is
+    /// longer, a relative reference is refused with
+    /// [`Error::BaseLimit`](crate::Error::BaseLimit).
+    ///
+    /// An IRI that is written in full may always be as long as an event. Without
+    /// this so may any other, and a higher value than that has no effect. An
+    /// entity counts as the text that it stands for.
+    pub const fn with_resolved_iri_limit(mut self, bytes: NonZeroUsize) -> Self {
+        self.max_resolved_iri = Some(bytes);
+        self
+    }
+
+    pub(crate) const fn iri_limits(&self) -> IriLimits {
+        match self.max_resolved_iri {
+            Some(bytes) => IriLimits::new(self.max_event_bytes, bytes.get()),
+            None => IriLimits::new(self.max_event_bytes, self.max_event_bytes),
         }
     }
 
