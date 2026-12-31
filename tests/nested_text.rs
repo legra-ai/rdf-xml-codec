@@ -42,12 +42,31 @@ async fn read(document: &str, config: Config) -> Result<usize, (Error, Option<Do
     }
 }
 
-/// `body` fits when open elements may hold `ROOT + limit` bytes and not with
-/// one less, where the tag that starts with `tag` is the first one too much.
+/// What the names of the elements count that are open at `tag`, which is the
+/// start of the first tag that is written so.
+fn open_names(document: &str, tag: &str) -> usize {
+    let end = document.find(tag).unwrap();
+    // bounded: the elements of a test.
+    let mut open = Vec::new();
+    for (at, _) in document.match_indices('<').take_while(|(at, _)| *at <= end) {
+        let rest = &document[at + 1..];
+        let inside = &rest[..rest.find('>').unwrap()];
+        if inside.starts_with('/') {
+            open.pop();
+        } else if at == end || !inside.ends_with('/') {
+            open.push(inside.find([' ', '/']).unwrap_or(inside.len()));
+        }
+    }
+    open.iter().sum()
+}
+
+/// `body` fits when open elements may hold their names and `ROOT + limit`
+/// bytes and not with one less, where the tag that starts with `tag` is the
+/// first one too much.
 async fn takes(body: &str, limit: usize, tag: &str) {
     let document = document(body);
     let config = |limit| config().with_nested_text_limit(size(limit));
-    let limit = ROOT + limit;
+    let limit = ROOT + limit + open_names(&document, tag);
     if let Err((error, _)) = read(&document, config(limit)).await {
         panic!("{limit} bytes for {body}: {error}");
     }
@@ -144,9 +163,11 @@ async fn levels_add_up() {
         let limit = node + inner * 2 * node + levels * (E.len() + 1);
         let last = body.len();
         let document = document(&body);
+        let names = "r:RDF".len() + levels * ("r:Description".len() + "e:p".len());
+        let limit = ROOT + limit + names;
         let config = |limit| config().with_nested_text_limit(size(limit));
-        read(&document, config(ROOT + limit)).await.unwrap();
-        let (error, _) = read(&document, config(ROOT + limit - 1)).await.unwrap_err();
+        read(&document, config(limit)).await.unwrap();
+        let (error, _) = read(&document, config(limit - 1)).await.unwrap_err();
         assert!(
             matches!(error, Error::NestedTextLimit { .. }),
             "{last}: {error}"
@@ -171,7 +192,9 @@ async fn triple_terms_count() {
     // The outer node, its property with a copy of the subject, the inner node,
     // and its property, which gives the triple when it ends.
     let outer = 2 * node + predicate;
-    takes(&body, outer + node + node + predicate + node, "<e:q").await;
+    // The name of that property is gone by then.
+    let triple = node + predicate + node - "e:q".len();
+    takes(&body, outer + node + triple, "<e:q").await;
 }
 
 #[tokio::test]

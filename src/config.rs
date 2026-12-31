@@ -163,9 +163,10 @@ impl Config {
     /// needs more is refused with
     /// [`Error::NestedTextLimit`](crate::Error::NestedTextLimit).
     ///
-    /// This is what an element needs until it closes: its subject, predicate
-    /// and value, its namespace declarations, and its `xml:base` and `xml:lang`
-    /// if it states them. IRIs count in full, however short they are written.
+    /// This is what an element needs until it closes: its name as it is written,
+    /// also inside an XML literal, its subject, predicate and value, its
+    /// namespace declarations, and its `xml:base` and `xml:lang` if it states
+    /// them. IRIs count in full, however short they are written.
     /// A namespace declaration and a property attribute count 128 bytes more,
     /// for the memory that they take besides their text.
     pub const fn with_nested_text_limit(mut self, bytes: NonZeroUsize) -> Self {
