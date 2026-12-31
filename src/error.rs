@@ -46,6 +46,16 @@ pub enum Error {
         /// `error_position` is where its text became too long.
         start: DocumentPosition,
     },
+    /// An IRI is longer than a tag may be, once it is resolved or its prefix is
+    /// expanded. [`Config::with_state_limits`](crate::Config::with_state_limits)
+    /// sets the limit.
+    #[error("resolved IRI exceeds {limit} bytes")]
+    IriLimit { limit: usize },
+    /// The names, bases and namespaces that the open elements hold are too long
+    /// together. See
+    /// [`Config::with_nested_text_limit`](crate::Config::with_nested_text_limit).
+    #[error("the text that open elements hold exceeds {limit} bytes")]
+    NestedTextLimit { limit: usize },
     #[error("RDF/XML input exceeds the {limit}-element nesting budget")]
     DepthLimit { limit: usize },
     #[error("RDF/XML triple terms nest deeper than {limit}")]
@@ -122,6 +132,42 @@ impl From<DoctypeError> for Error {
             DoctypeError::DepthLimit { limit } => Self::EntityDepthLimit { limit },
             DoctypeError::ExpansionLimit { limit } => Self::EntityExpansionLimit { limit },
             DoctypeError::TagLimit { limit } => Self::EventLimit { limit },
+        }
+    }
+}
+
+impl Error {
+    /// Whether the document needs more than a limit allows, so that another
+    /// [`Config`](crate::Config) may read it. The fixed limits on what entities
+    /// and defaults add count too.
+    #[must_use]
+    pub const fn is_limit(&self) -> bool {
+        match self {
+            Self::InputLimit { .. }
+            | Self::IdLimit { .. }
+            | Self::PrefixLimit { .. }
+            | Self::CommentLimit { .. }
+            | Self::EventLimit { .. }
+            | Self::LiteralLimit { .. }
+            | Self::XmlLiteralLimit { .. }
+            | Self::IriLimit { .. }
+            | Self::NestedTextLimit { .. }
+            | Self::DepthLimit { .. }
+            | Self::TripleTermLimit { .. }
+            | Self::EntityDepthLimit { .. }
+            | Self::EntityExpansionLimit { .. }
+            | Self::Encoding(EncodingError::DeclarationLimit { .. }) => true,
+            Self::Xml(_)
+            | Self::Encoding(_)
+            | Self::Io(_)
+            | Self::ExternalEntity { .. }
+            | Self::ExternalSubset
+            | Self::Unsupported(_)
+            | Self::RelativeIri { .. }
+            | Self::Name(_)
+            | Self::Syntax(_)
+            | Self::Interrupted
+            | Self::Failed => false,
         }
     }
 }

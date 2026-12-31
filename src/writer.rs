@@ -50,6 +50,22 @@ pub enum WriteError {
 impl WriteError {
     /// Prefixes that come after the start tag was written.
     const LATE_PREFIXES: Self = Self::Unsupported("prefixes declared after the first statement");
+
+    /// Whether the statement needs more than a limit of the writer allows.
+    #[must_use]
+    pub const fn is_limit(&self) -> bool {
+        match self {
+            Self::FragmentLimit { .. } | Self::NestingLimit { .. } => true,
+            Self::Io(_)
+            | Self::UnwritablePredicate { .. }
+            | Self::Unsupported(_)
+            | Self::BlankNodeScope
+            | Self::BlankNodeLabel
+            | Self::OpenAnonymousNode
+            | Self::NoAnonymousNode
+            | Self::Stopped => false,
+        }
+    }
 }
 
 /// An RDF/XML writer that delivers each statement before accepting the next.

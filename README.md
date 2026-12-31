@@ -468,11 +468,11 @@ document and come on top of it:
 | An XML event (tag, text, comment, DOCTYPE) longer than the input buffer, which grows by doubling to hold it and returns to its planned size once two reads in a row no longer need more | `with_state_limits`, 128 KiB per event by default |
 | The decoded attributes of the current start tag | the same event limit, after entity expansion |
 | Literal text and XML literals being collected | `with_state_limits`, 1 MiB per literal by default |
-| State of the open elements: names, subjects, predicates, contexts, namespace declarations, triple terms | `with_max_depth`, 64 elements by default, each within the event limit; `with_triple_nesting_limit`, 128 triple terms by default |
+| State of the open elements: names, subjects, predicates, contexts, namespace declarations, triple terms | `with_nested_text_limit` for all their text, IRIs in full, by default 4 MiB or 32 events; `with_max_depth`, 64 elements by default; `with_triple_nesting_limit`, 128 triple terms by default |
 | Entity declarations | 1 MiB of expanded text per document, fixed |
 | All `rdf:ID` values seen | their bytes: `with_max_id_bytes`, by default the document byte budget; the set itself adds 80 bytes or more per ID, which are not counted |
 | The declared prefixes, when asked for | `with_declared_prefixes` |
-| Up to four scheduled results, four language contexts, the last datatype | fixed counts, each within the event limit |
+| Up to four scheduled results, four language contexts, the last datatype | fixed counts; no IRI is longer than the event limit, also after it is resolved or its prefix is expanded |
 | Constant terms and the configured scope and base | constant, under 1 KiB |
 
 Growing a buffer can briefly hold the old and the new allocation. The source

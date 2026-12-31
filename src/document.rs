@@ -22,6 +22,7 @@ use crate::base::Base;
 use crate::datatype::LastDatatype;
 use crate::emission::Output;
 use crate::frame::{Frame, Node};
+use crate::held::HeldText;
 use crate::language_contexts::LanguageContexts;
 use crate::local_entities::LocalEntities;
 use crate::losses::LossLog;
@@ -104,9 +105,10 @@ impl Document {
     pub(crate) fn new(mut config: Config, buffers: DocumentBuffers) -> Self {
         let ids = IdRegistry::new(config.max_id_bytes.unwrap_or(config.max_bytes).get());
         let scopes = NamespaceScopes::new(
-            Base::of_document(config.base.take()),
+            Base::of_document(config.base.take(), config.max_event_bytes),
             config.memory_plan().name_cache,
             config.max_prefix_bytes.map(NonZeroUsize::get),
+            HeldText::new(config.nested_text_limit()),
             buffers.scopes,
         );
         Self {

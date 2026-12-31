@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use iri_rfc3987::Iri;
 use quick_xml::events::BytesStart;
 
+use crate::held::HeldText;
 use crate::local_entities::LocalEntities;
 use crate::loss::LossKind;
 use crate::losses::LossLog;
@@ -34,6 +35,8 @@ pub(crate) struct Attributes<'e> {
     pub(crate) parse_type: Option<Cow<'e, str>>,
     // bounded: the attributes of one start tag, capped by the per-event input budget.
     pub(crate) properties: BTreeMap<Iri<String>, String>,
+    /// What `properties` counts in the [`HeldText`].
+    pub(crate) property_bytes: usize,
 }
 
 impl<'e> Attributes<'e> {
@@ -96,11 +99,11 @@ impl<'e> Attributes<'e> {
                             return Err(Error::Syntax("reserved RDF attribute"));
                         }
                         _ => {
-                            if self
-                                .properties
-                                .insert(name.into_owned().into_iri(), value.into_owned())
-                                .is_some()
-                            {
+                            let bytes = HeldText::ENTRY + name.len() + value.len();
+                            let name = name.into_owned().into_iri();
+                            scopes.held.hold(bytes)?;
+                            self.property_bytes += bytes;
+                            if self.properties.insert(name, value.into_owned()).is_some() {
                                 return Err(Error::Syntax("duplicate expanded attribute name"));
                             }
                             continue;

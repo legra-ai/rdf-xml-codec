@@ -10,6 +10,7 @@ use rdf_structural_model::{
 
 use crate::Error;
 use crate::context::Context;
+use crate::held::OwnText;
 use crate::terms::lent_term;
 use crate::vocabulary::Vocabulary;
 use crate::xml_literal;
@@ -66,6 +67,20 @@ impl StatementIdentity {
             reification,
             annotation,
         })))
+    }
+
+    /// The bytes of both.
+    #[inline]
+    pub(crate) fn text_bytes(&self) -> usize {
+        let Some(identities) = &self.0 else {
+            return 0;
+        };
+        let reification = identities.reification.as_ref();
+        reification.map_or(0, |iri| iri.as_str().len())
+            + identities
+                .annotation
+                .as_ref()
+                .map_or(0, OwnText::text_bytes)
     }
 
     pub(crate) const fn is_some(&self) -> bool {
@@ -152,8 +167,14 @@ impl Property {
 }
 
 impl Property {
-    /// The most text room that a lent property keeps for the next one.
+    /// The most text room that a property without text keeps for the next one.
     const KEPT_TEXT: usize = 1024;
+
+    /// Drop the white space before a nested node.
+    pub(crate) fn drop_space(&mut self) {
+        self.text.clear();
+        self.text.shrink_to(Self::KEPT_TEXT);
+    }
 
     /// The predicate of an entry that was not taken from.
     pub(crate) fn predicate(&self) -> &Iri<String> {

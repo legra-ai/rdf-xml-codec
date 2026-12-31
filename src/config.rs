@@ -10,6 +10,7 @@ use xml_input::CharacterEncoding;
 
 use crate::budget::MemoryPlan;
 use crate::emission::MAX_TRIPLE_TERMS;
+use crate::held::HeldText;
 
 /// RDF/XML grammar selected for an input document.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -60,6 +61,7 @@ pub struct Config {
     pub(crate) max_literal_bytes: usize,
     pub(crate) max_depth: usize,
     pub(crate) triple_nesting: usize,
+    max_nested_text: Option<NonZeroUsize>,
     pub(crate) max_id_bytes: Option<NonZeroUsize>,
     pub(crate) max_prefix_bytes: Option<NonZeroUsize>,
     pub(crate) syntax: Syntax,
@@ -96,6 +98,7 @@ impl Config {
             max_literal_bytes: 1024 * 1024,
             max_depth: 64,
             triple_nesting: Self::MAX_TRIPLE_NESTING,
+            max_nested_text: None,
             max_id_bytes: None,
             max_prefix_bytes: None,
             syntax: Syntax::Rdf12,
@@ -132,7 +135,9 @@ impl Config {
     }
 
     /// Set the per-event input budget and the decoded literal byte budget.
-    /// The reader caps the per-event budget just below 4 GiB.
+    /// The reader caps the per-event budget just below 4 GiB. An IRI may not
+    /// be longer than an event either, once it is resolved or its prefix is
+    /// expanded.
     pub const fn with_state_limits(
         mut self,
         max_event_bytes: NonZeroUsize,
@@ -148,6 +153,28 @@ impl Config {
     pub const fn with_max_depth(mut self, max_depth: NonZeroUsize) -> Self {
         self.max_depth = max_depth.get();
         self
+    }
+
+    /// Allow the open elements to hold `bytes` of text together. The default is
+    /// 4 MiB, or 32 times the per-event budget if that is more. A document that
+    /// needs more is refused with
+    /// [`Error::NestedTextLimit`](crate::Error::NestedTextLimit).
+    ///
+    /// This is what an element needs until it closes: its subject, predicate
+    /// and value, its namespace declarations, and its `xml:base` and `xml:lang`
+    /// if it states them. IRIs count in full, however short they are written.
+    /// A namespace declaration and a property attribute count 128 bytes more,
+    /// for the memory that they take besides their text.
+    pub const fn with_nested_text_limit(mut self, bytes: NonZeroUsize) -> Self {
+        self.max_nested_text = Some(bytes);
+        self
+    }
+
+    pub(crate) fn nested_text_limit(&self) -> usize {
+        match self.max_nested_text {
+            Some(bytes) => bytes.get(),
+            None => HeldText::default_limit(self.max_event_bytes),
+        }
     }
 
     /// The most triple terms inside one another that a reader can allow.

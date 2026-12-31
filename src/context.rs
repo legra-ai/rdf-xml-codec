@@ -115,6 +115,15 @@ impl Context {
         Literal::try_new(value, metadata).expect("facets that match their datatype")
     }
 
+    /// The bytes that this context takes in an element with `outer` around it.
+    pub(crate) fn added_to(&self, outer: &Self) -> usize {
+        if self.is_same(outer) {
+            return 0;
+        }
+        let language = self.0.language.as_ref().map_or(0, |tag| tag.as_str().len());
+        self.0.base.added_to(&outer.0.base) + language
+    }
+
     /// Whether both contexts are the same shared state.
     pub(crate) fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
@@ -161,7 +170,7 @@ impl State {
         self.states_direction = attributes.direction.is_some();
 
         if let Some(base) = &attributes.base {
-            self.base = Base::of(self.base.resolve(base)?)?;
+            self.base = self.base.inner(base)?;
         }
         if let Some(language) = &attributes.language {
             self.language = if language.is_empty() {

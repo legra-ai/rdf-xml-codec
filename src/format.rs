@@ -9,7 +9,7 @@ use owl_structural_model::{
 use rdf_structural_model::Triple;
 use tokio::io::{AsyncRead, BufReader};
 
-use crate::{Config, EncodingError, Error, LossKind, RdfXmlReader};
+use crate::{Config, Error, LossKind, RdfXmlReader};
 
 /// Reads the triples of RDF/XML documents for a loader or a tool that takes
 /// any [`TripleFormat`].
@@ -91,28 +91,8 @@ impl Error {
             Self::Io(error) | Self::Xml(quick_xml::Error::Io(error)) => {
                 FormatError::read_failed(io::Error::new(error.kind(), error))
             }
-            Self::InputLimit { .. }
-            | Self::IdLimit { .. }
-            | Self::PrefixLimit { .. }
-            | Self::CommentLimit { .. }
-            | Self::EventLimit { .. }
-            | Self::LiteralLimit { .. }
-            | Self::XmlLiteralLimit { .. }
-            | Self::DepthLimit { .. }
-            | Self::TripleTermLimit { .. }
-            | Self::EntityDepthLimit { .. }
-            | Self::EntityExpansionLimit { .. }
-            | Self::Encoding(EncodingError::DeclarationLimit { .. }) => FormatError::limit(self),
-            Self::Xml(_)
-            | Self::Encoding(_)
-            | Self::ExternalEntity { .. }
-            | Self::ExternalSubset
-            | Self::Unsupported(_)
-            | Self::RelativeIri { .. }
-            | Self::Name(_)
-            | Self::Syntax(_)
-            | Self::Interrupted
-            | Self::Failed => FormatError::decode(self),
+            limit if limit.is_limit() => FormatError::limit(limit),
+            fault => FormatError::decode(fault),
         }
     }
 }
