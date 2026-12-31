@@ -22,7 +22,7 @@ impl Pulled for Triple {
             return Ok(None);
         }
         match document.output.ready() {
-            Ready::Empty => document.output.next(&document.rdf),
+            Ready::Empty => document.next_scheduled(),
             Ready::Triple(..) => Ok(document.output.take_triple()),
             Ready::Property => {
                 document.output.clear_ready();
@@ -55,7 +55,7 @@ impl Pulled for Held {
             return Ok(None);
         }
         if matches!(document.output.ready(), Ready::Empty) {
-            let Some(triple) = document.output.next(&document.rdf)? else {
+            let Some(triple) = document.next_scheduled()? else {
                 return Ok(None);
             };
             document.output.hold(triple);
@@ -72,6 +72,11 @@ impl Pulled for Held {
 }
 
 impl Document {
+    /// The next triple that is not in the ready slot.
+    fn next_scheduled(&mut self) -> Result<Option<Triple>, Error> {
+        self.output.next(&self.rdf, &mut self.scopes.held)
+    }
+
     /// How the literal of the last triple got its datatype.
     pub(crate) const fn datatype_origin(&self) -> Option<DatatypeOrigin> {
         self.output.datatype_origin()

@@ -12,7 +12,7 @@ impl Document {
     pub(super) fn end(&mut self) -> Result<(), Error> {
         match self.frames.pop() {
             Some(Frame::TripleTerm(term)) => {
-                let (captured, datatype) = self.output.end_capture()?;
+                let (captured, datatype) = self.output.end_capture(&mut self.scopes.held)?;
                 let object = Term::Triple(Box::new(captured));
                 let statement = Triple::new(term.subject, term.predicate, object);
                 self.saw_term_end(&statement);

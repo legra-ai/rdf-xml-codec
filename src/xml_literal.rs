@@ -79,7 +79,7 @@ impl Fragment {
                 self.text.push(["</", end.name().as_ref(), ">"], limit)?;
                 self.depth -= 1;
                 if let Tags::Exclusive(tags) = &mut self.tags {
-                    tags.end(self.depth);
+                    tags.end(self.depth, scopes);
                 }
             }
             Event::Text(text) => {

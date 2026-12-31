@@ -10,6 +10,7 @@ use rdf_structural_model::{DatatypeOrigin, Subject, Term, Triple};
 
 use crate::context::Context;
 use crate::frame::StatementIdentity;
+use crate::held::{HeldText, OwnText};
 use iri_rfc3987::Iri;
 
 use crate::terms::subject_term;
@@ -147,6 +148,14 @@ pub(crate) enum Ready {
     Type(Iri<String>),
 }
 
+/// The content of an open triple term.
+struct Captured {
+    triple: Triple,
+    datatype: Option<DatatypeOrigin>,
+    /// Those of `triple`, counted in the [`HeldText`].
+    bytes: usize,
+}
+
 /// Scheduled emissions and the triple-term capture stack.
 #[derive(Default)]
 pub(crate) struct Output {
@@ -156,7 +165,7 @@ pub(crate) struct Output {
     // bounded: at most MAX_EMISSIONS_PER_EVENT; drained before the next event.
     pending: VecDeque<Emission>,
     // bounded: one slot per open triple-term property, at most the element depth limit.
-    captures: Vec<Option<(Triple, Option<DatatypeOrigin>)>>,
+    captures: Vec<Option<Captured>>,
     /// How the literal of the triple given last got its datatype.
     datatype: Option<DatatypeOrigin>,
 }
@@ -239,11 +248,17 @@ impl Output {
     }
 
     /// Close the innermost capture and return its one distinct triple.
-    pub(crate) fn end_capture(&mut self) -> Result<(Triple, Option<DatatypeOrigin>), Error> {
-        self.captures
+    pub(crate) fn end_capture(
+        &mut self,
+        held: &mut HeldText,
+    ) -> Result<(Triple, Option<DatatypeOrigin>), Error> {
+        let captured = self
+            .captures
             .pop()
             .expect("active triple-term capture")
-            .ok_or(Error::Syntax("triple term content emits no triples"))
+            .ok_or(Error::Syntax("triple term content emits no triples"))?;
+        held.release_captured(captured.bytes);
+        Ok((captured.triple, captured.datatype))
     }
 
     /// The next triple, if it is in the ready slot and to be yielded as it is:
@@ -304,7 +319,11 @@ impl Output {
 
     /// Yield the next scheduled triple that is not captured by a triple term.
     /// The caller has taken what [`Self::ready`] gave.
-    pub(crate) fn next(&mut self, rdf: &Vocabulary) -> Result<Option<Triple>, Error> {
+    pub(crate) fn next(
+        &mut self,
+        rdf: &Vocabulary,
+        held: &mut HeldText,
+    ) -> Result<Option<Triple>, Error> {
         loop {
             let triple = if let Some(triple) = self.take_triple() {
                 triple
@@ -342,9 +361,17 @@ impl Output {
                 }
             };
             match self.captures.last_mut() {
-                Some(slot @ None) => *slot = Some((triple, self.datatype)),
+                Some(slot @ None) => {
+                    let bytes = triple.text_bytes();
+                    held.capture(bytes)?;
+                    *slot = Some(Captured {
+                        triple,
+                        datatype: self.datatype,
+                        bytes,
+                    });
+                }
                 // Of equal triples the first one answers for the datatype.
-                Some(Some((previous, _))) if *previous == triple => {}
+                Some(Some(captured)) if captured.triple == triple => {}
                 Some(Some(_)) => {
                     return Err(Error::Syntax(
                         "triple term content emits more than one distinct triple",

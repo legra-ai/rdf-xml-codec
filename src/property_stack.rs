@@ -72,6 +72,10 @@ impl PropertyStack {
             .open
             .checked_sub(1)
             .expect("a property frame owns an entry");
+        // The entry that closed inside this one is not looked at any more.
+        if let Some(inner) = self.entries.get_mut(self.open + 1) {
+            inner.context = None;
+        }
         &mut self.entries[self.open]
     }
 

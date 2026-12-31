@@ -161,19 +161,6 @@ impl Declarations {
         }
     }
 
-    /// The next outer declaration of the label of declaration `at`.
-    pub(super) fn hidden_by(&self, at: usize) -> Option<usize> {
-        match &self.index {
-            None => {
-                let label = self.stack[at].label();
-                self.stack[..at]
-                    .iter()
-                    .rposition(|scoped| scoped.label() == label)
-            }
-            Some(index) => index.hidden[at].map(|entry| entry.at),
-        }
-    }
-
     /// The bindings in scope that the element at `depth`, the innermost,
     /// inherits, in first-declaration order.
     pub(super) fn inherited(&self, depth: usize) -> impl Iterator<Item = &Scoped> {

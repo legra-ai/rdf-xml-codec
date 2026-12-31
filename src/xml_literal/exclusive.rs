@@ -2,6 +2,7 @@
 //! with an empty prefix list, written one after another.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use quick_xml::events::BytesStart;
 
@@ -31,6 +32,8 @@ impl Attribute<'_> {
 struct Mark {
     declaration: usize,
     depth: usize,
+    /// The declaration of the same prefix that held before.
+    outer: Option<usize>,
 }
 
 /// Which namespace declarations hold at a place in the text.
@@ -44,6 +47,10 @@ pub(super) struct ExclusiveTags {
     holds: Vec<bool>,
     // bounded: one entry for each `true` in `holds`.
     marks: Vec<Mark>,
+    /// The innermost declaration of each prefix that holds. The declarations
+    /// that the text does not have are never looked at, however many there are.
+    // bounded: at most one entry for each of `marks`.
+    innermost: HashMap<Box<str>, usize>,
     /// Those that the start tag being written needs.
     // bounded: the prefixes of one start tag; the allocation is reused.
     needed: Vec<usize>,
@@ -113,9 +120,20 @@ impl ExclusiveTags {
     }
 
     /// Leave the element at `depth`.
-    pub(super) fn end(&mut self, depth: usize) {
+    pub(super) fn end(&mut self, depth: usize, scopes: &NamespaceScopes) {
         while let Some(mark) = self.marks.pop_if(|mark| mark.depth == depth) {
             self.holds[mark.declaration] = false;
+            let label = scopes.label_of(mark.declaration);
+            match mark.outer {
+                Some(outer) => {
+                    if let Some(innermost) = self.innermost.get_mut(label) {
+                        *innermost = outer;
+                    }
+                }
+                None => {
+                    self.innermost.remove(label);
+                }
+            }
         }
     }
 
@@ -126,12 +144,14 @@ impl ExclusiveTags {
             return;
         }
         // An outer declaration of the prefix that holds, whatever it says.
-        let mut outer = scopes.hidden_by(declaration);
-        while let Some(at) = outer
-            && !self.holds(at)
-        {
-            outer = scopes.hidden_by(at);
-        }
+        let label = scopes.label_of(declaration);
+        let outer = match self.innermost.get_mut(label) {
+            Some(innermost) => Some(std::mem::replace(innermost, declaration)),
+            None => {
+                self.innermost.insert(label.into(), declaration);
+                None
+            }
+        };
         let bound = outer.and_then(|at| scopes.namespace_of(at));
         // Nothing binds the default namespace at first, and `xmlns=""` says so.
         if bound != scopes.namespace_of(declaration) {
@@ -141,7 +161,11 @@ impl ExclusiveTags {
             self.holds.resize(declaration + 1, false);
         }
         self.holds[declaration] = true;
-        self.marks.push(Mark { declaration, depth });
+        self.marks.push(Mark {
+            declaration,
+            depth,
+            outer,
+        });
     }
 
     fn holds(&self, declaration: usize) -> bool {

@@ -19,6 +19,7 @@ use self::declared::DeclaredPrefixes;
 use self::name_cache::NameCache;
 pub(crate) use self::scoped::Scoped;
 use crate::base::Base;
+use crate::held::HeldText;
 use crate::local_entities::LocalEntities;
 use crate::xml_name::{ExpandedName, QualifiedName};
 use crate::{Error, XML};
@@ -48,6 +49,8 @@ pub(crate) struct NamespaceScopes {
     names: NameCache,
     /// The document's prefixes, when the caller asked for them.
     declared: Option<DeclaredPrefixes>,
+    /// What the open elements hold, their declarations among it.
+    pub(crate) held: HeldText,
     /// Whether `names` may hold names of a document element that is closed
     /// or not yet open, possibly of an earlier document. The next start tag
     /// forgets those that its bindings expand differently.
@@ -86,6 +89,7 @@ impl NamespaceScopes {
         base: Base,
         name_cache: usize,
         declared: Option<usize>,
+        held: HeldText,
         buffers: ScopeBuffers,
     ) -> Self {
         Self {
@@ -94,6 +98,7 @@ impl NamespaceScopes {
             base,
             names: buffers.names.limited(name_cache),
             declared: declared.map(DeclaredPrefixes::new),
+            held,
             names_unverified: true,
         }
     }
@@ -120,6 +125,7 @@ impl NamespaceScopes {
         entities: &LocalEntities,
     ) -> Result<(), Error> {
         self.depth += 1;
+        self.held.enter();
         // Most elements declare no namespaces; a byte search of the raw
         // attributes avoids decoding them a second time.
         let raw = element.attributes_raw().as_bytes();
@@ -140,6 +146,12 @@ impl NamespaceScopes {
             {
                 declared.record(&declaration.label, namespace)?;
             }
+            let namespace = declaration.namespace.as_ref();
+            self.held.hold(
+                HeldText::ENTRY
+                    + declaration.label.as_str().len()
+                    + namespace.map_or(0, |it| it.as_str().len()),
+            )?;
             self.declarations.push(Scoped::new(
                 self.depth,
                 declaration.label,
@@ -196,6 +208,7 @@ impl NamespaceScopes {
             }
         }
         self.depth = self.depth.saturating_sub(1);
+        self.held.leave();
     }
 
     /// The index of the innermost declaration of `prefix`, if it binds it.
@@ -327,11 +340,6 @@ impl NamespaceScopes {
         self.label_of(declaration) == "xml"
     }
 
-    /// The next outer declaration of the same prefix.
-    pub(crate) fn hidden_by(&self, declaration: usize) -> Option<usize> {
-        self.declarations.hidden_by(declaration)
-    }
-
     /// Expand a name and report the index of the declaration it used.
     fn expand_at(&self, prefix: &str, local: &str) -> Result<(ExpandedName, usize), Error> {
         let declaration = self
@@ -345,7 +353,9 @@ impl NamespaceScopes {
         let suffix = grammar
             .unescape(local)
             .map_err(|error| Error::Name(error.into()))?;
-        let mut text = String::with_capacity(namespace.len() + suffix.as_str().len());
+        let length = namespace.len() + suffix.as_str().len();
+        self.base.check_length(length)?;
+        let mut text = String::with_capacity(length);
         text.push_str(namespace);
         text.push_str(suffix.as_str());
         let iri = if scoped.is_absolute() {
@@ -359,7 +369,7 @@ impl NamespaceScopes {
     /// Resolve a namespace-relative name against the document base.
     fn resolve(&self, text: String) -> Result<Iri<String>, Error> {
         self.base.resolve(&text).map_err(|error| match error {
-            Error::RelativeIri { .. } => error,
+            Error::RelativeIri { .. } | Error::IriLimit { .. } => error,
             _ => ExpansionError::InvalidIri { text }.into(),
         })
     }

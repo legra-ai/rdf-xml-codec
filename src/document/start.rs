@@ -9,6 +9,7 @@ use crate::attributes::{Attributes, reserved_rdf_name};
 use crate::context::Context;
 use crate::emission::Ready;
 use crate::frame::{Frame, Node, PropertyValue};
+use crate::held::OwnText;
 use crate::terms::{blank, fresh_blank, subject_term, xml_whitespace};
 use crate::xml_name::ExpandedName;
 
@@ -84,6 +85,7 @@ impl Document {
         }
         let outer = Context::document(self.scopes.base());
         let context = outer.clone().apply(attrs)?;
+        self.scopes.held.hold(context.added_to(&outer))?;
         self.losses.note_context(&outer, &context, attrs);
         self.push_frame(Frame::Root(context));
         self.saw_root();
@@ -106,7 +108,7 @@ impl Document {
                 if !xml_whitespace(&property.text) {
                     return Err(Error::Syntax("text around nested resource"));
                 }
-                property.text.clear();
+                property.drop_space();
                 match &property.context {
                     Some(context) => Ok(context.clone()),
                     None => Ok(Self::property_node(&self.frames).context.clone()),
@@ -141,6 +143,7 @@ impl Document {
                 self.losses.note_context(&inherited, &context, attrs);
                 let texts = Attributes::texts_of(&attrs.properties);
                 self.losses.note_texts(&context, texts);
+                self.scopes.held.hold(context.added_to(&inherited))?;
                 context
             }
             None => inherited,
@@ -149,6 +152,9 @@ impl Document {
             return Err(Error::Unsupported("node property attributes"));
         }
         let subject = self.node_subject(attrs, &context)?;
+        // A property element around the node holds the subject as its value.
+        let copies = 1 + usize::from(matches!(self.frames.last(), Some(Frame::Property)));
+        self.scopes.held.hold(subject.text_bytes() * copies)?;
         let rdf_name = element.rdf_name();
         let is_typed = rdf_name != Some("Description");
         let has_statements = is_typed || !element.attributes.properties.is_empty();
@@ -168,6 +174,8 @@ impl Document {
             }
         }
         if !element.attributes.properties.is_empty() {
+            // They are gone before the next element starts.
+            self.scopes.held.release(element.attributes.property_bytes);
             self.output.attributes(
                 std::mem::take(&mut element.attributes.properties),
                 subject.clone(),

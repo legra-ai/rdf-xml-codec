@@ -10,6 +10,7 @@ use crate::document::Document;
 use crate::frame::{
     Collection, Frame, Node, PropertyValue, StatementIdentity, TripleTerm, XmlLiteral,
 };
+use crate::held::OwnText;
 use crate::terms::{blank, fresh_blank, iri};
 use crate::{Error, LossKind, RDF, Syntax, xml_literal};
 
@@ -54,6 +55,7 @@ impl Document {
         let context = self.languages.changed(&node.context, attrs)?;
         if let Some(context) = &context {
             self.losses.note_context(&node.context, context, attrs);
+            self.scopes.held.hold(context.added_to(&node.context))?;
         }
         let predicate = if is_member {
             // Every list item consumes document bytes. The input
@@ -71,6 +73,9 @@ impl Document {
         } else {
             StatementIdentity::default()
         };
+        self.scopes
+            .held
+            .hold(predicate.as_str().len() + identity.text_bytes())?;
         let head = Head {
             predicate,
             context,
@@ -82,6 +87,9 @@ impl Document {
             None => self.start_plain_property(attributes, head),
         }
     }
+
+    /// The most bytes of the label of a node that the document gives no name.
+    const GENERATED_LABEL: usize = 32;
 
     /// The innermost frame, the node element enclosing a property element
     /// that starts.
@@ -140,6 +148,13 @@ impl Document {
         } = head;
         let context = context.unwrap_or_else(|| Self::innermost_node(&self.frames).context.clone());
         let subject = self.enclosing_subject();
+        // The new frame has a subject of its own, and an item of a collection
+        // two cells.
+        let mut bytes = subject.text_bytes();
+        if parse_type == "Collection" {
+            bytes += 2 * (self.config.scope.as_str().len() + Self::GENERATED_LABEL);
+        }
+        self.scopes.held.hold(bytes)?;
         if parse_type == "Triple" && context.triple_terms() {
             if identity.is_some() {
                 return Err(Error::Syntax(
@@ -227,6 +242,7 @@ impl Document {
             }
             (None, None) => PropertyValue::Text,
         };
+        self.scopes.held.hold(value.text_bytes())?;
         self.properties.open(
             head.identity,
             head.predicate,
