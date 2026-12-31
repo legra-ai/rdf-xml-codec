@@ -24,6 +24,7 @@ mod commented;
 #[cfg(test)]
 mod counting;
 mod lent;
+mod losses;
 mod next_triple;
 mod omissions;
 
@@ -348,7 +349,12 @@ impl<R: AsyncRead + Unpin> RdfXmlReader<R> {
         let document = &mut self.document;
         match self.source.next_event(|space| document.skips(space))? {
             Some(event) => {
-                let progress = document.handle(event)?;
+                let progress = document.handle(event);
+                if document.losses.is_unplaced() {
+                    self.source.count();
+                    document.losses.place(self.source.position());
+                }
+                let progress = progress?;
                 document.check_growth(|| self.source.bytes_read())?;
                 Ok(Some(progress))
             }

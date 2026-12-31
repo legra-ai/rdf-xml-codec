@@ -7,8 +7,10 @@ use iri_rfc3987::Iri;
 use quick_xml::events::BytesStart;
 
 use crate::local_entities::LocalEntities;
+use crate::loss::LossKind;
+use crate::losses::LossLog;
 use crate::scopes::{AttributeName, NamespaceScopes};
-use crate::{Error, ITS, Syntax};
+use crate::{Error, ITS, RDF_TYPE, Syntax};
 
 mod lexer;
 
@@ -43,6 +45,7 @@ impl<'e> Attributes<'e> {
         element: &'e BytesStart<'_>,
         syntax: Syntax,
         entities: &LocalEntities,
+        losses: &mut LossLog,
     ) -> Result<(), Error> {
         // Distinct written names expand to distinct names, so the expanded
         // duplicate checks below also refuse repeated written names. Only
@@ -60,6 +63,9 @@ impl<'e> Attributes<'e> {
                 AttributeName::XmlLang => &mut self.language,
                 AttributeName::XmlReserved => {
                     ignored_names = true;
+                    if key.0 != "xml:space" {
+                        losses.note(LossKind::ReservedAttribute, key.0);
+                    }
                     continue;
                 }
                 AttributeName::Unqualified => {
@@ -125,6 +131,14 @@ impl Attributes<'_> {
             || self.direction.is_some()
             || self.its_version.is_some();
         self.language.as_deref().filter(|_| !others)
+    }
+
+    /// How many of these property attributes give a literal.
+    pub(crate) fn texts_of(properties: &BTreeMap<Iri<String>, String>) -> usize {
+        properties
+            .keys()
+            .filter(|name| name.as_str() != RDF_TYPE)
+            .count()
     }
 
     /// Whether the element names a reification or annotation of its

@@ -4,8 +4,9 @@ use rdf_structural_model::{Subject, Term, Triple};
 
 use super::Document;
 use crate::Error;
+use crate::attributes::Attributes;
 use crate::emission::Ready;
-use crate::frame::Frame;
+use crate::frame::{Frame, PropertyValue};
 
 impl Document {
     pub(super) fn end(&mut self) -> Result<(), Error> {
@@ -25,6 +26,11 @@ impl Document {
             Some(Frame::Property) => {
                 let is_unwatched = self.is_unwatched();
                 let entry = self.properties.close();
+                if let Some(context) = &entry.context
+                    && matches!(entry.value, PropertyValue::Text)
+                {
+                    self.losses.note_texts(context, 1);
+                }
                 if is_unwatched
                     && entry.attributes.is_empty()
                     && !entry.identity.is_some()
@@ -43,6 +49,10 @@ impl Document {
                 let object = entry.take_object(&self.rdf, &node.context)?;
                 let attributes = std::mem::take(&mut entry.attributes);
                 if !attributes.is_empty() {
+                    if let Some(context) = &entry.context {
+                        self.losses
+                            .note_texts(context, Attributes::texts_of(&attributes));
+                    }
                     let subject = match &object {
                         Term::Iri(iri) => Subject::Iri(iri.clone()),
                         Term::BlankNode(blank) => Subject::BlankNode(blank.clone()),

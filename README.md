@@ -86,8 +86,8 @@ have no special processing in RDF 1.1.
 The reader supports the nested-node `rdf:parseType="Triple"` syntax in the
 pinned RDF 1.2 fixtures. Under `rdf:version="1.2"`, the innermost graph must
 contain one distinct triple, which becomes the property object without
-asserting the inner triple. A version that does not enable triple terms
-ignores these properties. The reader recognizes `rdf:annotation` and `rdf:annotationNodeID` on property
+asserting the inner triple. Under a version that does not enable triple terms
+the reader leaves these properties out, and [tells so](#losses). The reader recognizes `rdf:annotation` and `rdf:annotationNodeID` on property
 elements and emits an `rdf:reifies` triple alongside each annotated assertion.
 It recognizes those attributes even without an explicit version declaration,
 as exercised by the pinned RDF 1.2 tests. The reader accepts Unicode XML local names. Unsupported constructs return an error. Use a distinct blank-node scope for each document. If parsing fails,
@@ -168,6 +168,34 @@ An absolute IRI is kept as written, also when it has dot segments: RDF compares
 IRIs by their characters. When the base IRI is not known, use `Config::without_base`. A relative
 reference is then refused with `Error::RelativeIri`, which has the reference,
 unless the document sets `xml:base` around it.
+
+## Losses
+
+The rules of RDF/XML leave some parts of a right document out of its triples without
+an error. `RdfXmlReader::next_loss` tells of each one: its kind, its text (up to 256
+bytes of it) and the byte offset and line of the tag that has it.
+
+| `LossKind` | The document has |
+| --- | --- |
+| `TripleTerm` | a property with `rdf:parseType="Triple"` where `rdf:version` is not `1.2`; the property is left out with all that is in it |
+| `Direction` | an `its:dir` where `rdf:version` is neither `1.2` nor `1.2-basic`, or an older `rdf:version` inside an element with a direction |
+| `DirectionWithoutLanguage` | an `its:dir` on the element of a literal that has no language tag; one further out does not count |
+| `LanguageOfTypedLiteral` | an `xml:lang` on an element with `rdf:datatype`, or on an XML literal; one further out does not count |
+| `ReservedAttribute` | another attribute whose name starts with `xml`, such as `xml:id`, but not `xml:space` |
+
+```rust
+let triple = reader.next_triple().await?;
+while let Some(lost) = reader.next_loss() {
+    eprintln!("{}: {lost}", lost.position());
+}
+```
+
+Ask after each triple and after the end or an error. A document without losses costs
+nothing more. At most 128 losses wait until the caller asks, and
+`RdfXmlReader::unreported_losses` counts those that did not fit.
+`RdfXmlReader::losses_of` has the exact number of each kind, also for a caller that never
+asks for them one by one. Comments and processing instructions are counted
+[apart](#beside-the-triples), and an external DTD is [not read](#rdf-xml-codec).
 
 ## Encodings
 

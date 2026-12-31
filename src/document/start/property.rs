@@ -11,7 +11,7 @@ use crate::frame::{
     Collection, Frame, Node, PropertyValue, StatementIdentity, TripleTerm, XmlLiteral,
 };
 use crate::terms::{blank, fresh_blank, iri};
-use crate::{Error, RDF, Syntax, xml_literal};
+use crate::{Error, LossKind, RDF, Syntax, xml_literal};
 
 /// A property element's predicate, context, and statement identity. Its
 /// subject is the enclosing node's.
@@ -52,6 +52,9 @@ impl Document {
         let Element { name, attributes } = element;
         let attrs = &*attributes;
         let context = self.languages.changed(&node.context, attrs)?;
+        if let Some(context) = &context {
+            self.losses.note_context(&node.context, context, attrs);
+        }
         let predicate = if is_member {
             // Every list item consumes document bytes. The input
             // budget bounds the number of increments by usize::MAX.
@@ -153,8 +156,14 @@ impl Document {
         } else if !matches!(parse_type, "Resource" | "Collection") {
             // The parseTypeOther production shares XML literal semantics.
             // Triple is reserved only in the RDF 1.2 grammar.
+            let emit = self.config.syntax == Syntax::Rdf11 || parse_type != "Triple";
+            if emit {
+                self.losses.note_typed(&context, attrs);
+            } else {
+                self.losses.note(LossKind::TripleTerm, predicate.as_str());
+            }
             self.push_frame(Frame::XmlLiteral(Box::new(XmlLiteral {
-                emit: self.config.syntax == Syntax::Rdf11 || parse_type != "Triple",
+                emit,
                 subject,
                 predicate,
                 identity,
@@ -210,7 +219,12 @@ impl Document {
         }
         let value = match (object, datatype) {
             (Some(object), _) => PropertyValue::Object(object),
-            (None, Some(datatype)) => PropertyValue::Typed(datatype),
+            (None, Some(datatype)) => {
+                if let Some(context) = &head.context {
+                    self.losses.note_typed(context, attrs);
+                }
+                PropertyValue::Typed(datatype)
+            }
             (None, None) => PropertyValue::Text,
         };
         self.properties.open(

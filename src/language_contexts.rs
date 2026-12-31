@@ -23,15 +23,6 @@ struct Entry {
 }
 
 impl LanguageContexts {
-    /// The context of an element with `attributes` inside `parent`.
-    pub(crate) fn derive(
-        &mut self,
-        parent: Context,
-        attributes: &Attributes<'_>,
-    ) -> Result<Context, Error> {
-        Ok(self.changed(&parent, attributes)?.unwrap_or(parent))
-    }
-
     /// The context of an element with `attributes` inside `parent`, or
     /// `None` when the element inherits `parent` unchanged. Only a changed
     /// context is shared anew, so an unchanged one costs no reference count.

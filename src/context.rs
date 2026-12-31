@@ -24,6 +24,8 @@ struct State {
     rdf12: bool,
     triple_terms: bool,
     direction: Option<BaseDirection>,
+    /// Whether the element that made this context has an `its:dir`.
+    states_direction: bool,
 }
 
 impl Context {
@@ -35,6 +37,7 @@ impl Context {
             rdf12: false,
             triple_terms: false,
             direction: None,
+            states_direction: false,
         }))
     }
 
@@ -44,6 +47,27 @@ impl Context {
 
     pub(crate) fn triple_terms(&self) -> bool {
         self.0.triple_terms
+    }
+
+    /// Whether the version of RDF in force has base directions.
+    pub(crate) fn has_directions(&self) -> bool {
+        self.0.rdf12
+    }
+
+    /// The base direction of the text in this context.
+    pub(crate) fn direction(&self) -> Option<&'static str> {
+        let direction = self.0.direction.filter(|_| self.0.rdf12)?;
+        Some(match direction {
+            BaseDirection::Ltr => "ltr",
+            BaseDirection::Rtl => "rtl",
+        })
+    }
+
+    /// The base direction of the element that made this context, if its text
+    /// loses it because it has no language.
+    pub(crate) fn direction_without_language(&self) -> Option<&'static str> {
+        self.direction()
+            .filter(|_| self.0.language.is_none() && self.0.states_direction)
     }
 
     /// A plain literal in this context's language and direction.
@@ -133,6 +157,8 @@ impl State {
                 _ => return Err(Error::Syntax("invalid ITS direction")),
             };
         }
+
+        self.states_direction = attributes.direction.is_some();
 
         if let Some(base) = &attributes.base {
             self.base = Base::of(self.base.resolve(base)?)?;
