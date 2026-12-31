@@ -469,6 +469,7 @@ document and come on top of it:
 | The decoded attributes of the current start tag | the same event limit, after entity expansion |
 | Literal text and XML literals being collected | `with_state_limits`, 1 MiB per literal by default |
 | State of the open elements: names, subjects, predicates, contexts, namespace declarations, triple terms | `with_nested_text_limit` for all their text, IRIs in full, by default 4 MiB or 32 events; `with_max_depth`, 64 elements by default; `with_triple_nesting_limit`, 128 triple terms by default |
+| A single IRI | the event budget; `with_resolved_iri_limit` for one that a prefix or the base makes longer than it is written |
 | Entity declarations | 1 MiB of expanded text per document, fixed |
 | All `rdf:ID` values seen | their bytes: `with_max_id_bytes`, by default the document byte budget; the set itself adds 80 bytes or more per ID, which are not counted |
 | The declared prefixes, when asked for | `with_declared_prefixes` |

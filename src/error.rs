@@ -46,11 +46,18 @@ pub enum Error {
         /// `error_position` is where its text became too long.
         start: DocumentPosition,
     },
-    /// An IRI is longer than a tag may be, once it is resolved or its prefix is
-    /// expanded. [`Config::with_state_limits`](crate::Config::with_state_limits)
-    /// sets the limit.
+    /// An IRI is too long once it is resolved or its prefix is expanded.
+    /// [`Config::with_resolved_iri_limit`](crate::Config::with_resolved_iri_limit)
+    /// sets the limit for one that this makes longer, and
+    /// [`Config::with_state_limits`](crate::Config::with_state_limits) that for
+    /// any.
     #[error("resolved IRI exceeds {limit} bytes")]
     IriLimit { limit: usize },
+    /// The base is longer than an IRI may be that it makes longer, so no
+    /// relative reference is resolved against it. See
+    /// [`Config::with_resolved_iri_limit`](crate::Config::with_resolved_iri_limit).
+    #[error("the base IRI exceeds {limit} bytes, so nothing is resolved against it")]
+    BaseLimit { limit: usize },
     /// The names, bases and namespaces that the open elements hold are too long
     /// together. See
     /// [`Config::with_nested_text_limit`](crate::Config::with_nested_text_limit).
@@ -151,6 +158,7 @@ impl Error {
             | Self::LiteralLimit { .. }
             | Self::XmlLiteralLimit { .. }
             | Self::IriLimit { .. }
+            | Self::BaseLimit { .. }
             | Self::NestedTextLimit { .. }
             | Self::DepthLimit { .. }
             | Self::TripleTermLimit { .. }
