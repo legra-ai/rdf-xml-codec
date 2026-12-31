@@ -32,6 +32,8 @@ mod format;
 mod frame;
 mod language_contexts;
 mod local_entities;
+mod loss;
+mod losses;
 mod ordinal;
 mod property_stack;
 mod reader;
@@ -55,6 +57,7 @@ pub use error::Error;
 pub use form1::{Form1Error, Form1StartComments, Form1Writer};
 #[cfg(feature = "format")]
 pub use format::{RdfXmlFormat, RdfXmlTriples};
+pub use loss::{LossKind, LostData};
 pub use memory_budget::reader::{LengthHint, MemoryBudget, MemoryBudgetError};
 pub use ordinal::NodeOrdinal;
 pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};

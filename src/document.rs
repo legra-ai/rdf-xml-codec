@@ -24,6 +24,7 @@ use crate::emission::Output;
 use crate::frame::{Frame, Node};
 use crate::language_contexts::LanguageContexts;
 use crate::local_entities::LocalEntities;
+use crate::losses::LossLog;
 use crate::ordinal::NodeOrdinal;
 use crate::property_stack::PropertyStack;
 use crate::reader::Omission;
@@ -65,6 +66,7 @@ pub(crate) struct Document {
     datatypes: LastDatatype,
     properties: PropertyStack,
     languages: LanguageContexts,
+    pub(crate) losses: LossLog,
     /// Whether the ready triple was lent, so that the next pull drops it.
     lent: bool,
     /// The comments, for a caller that wants them.
@@ -124,6 +126,7 @@ impl Document {
             datatypes: LastDatatype::default(),
             properties: buffers.properties,
             languages: LanguageContexts::default(),
+            losses: LossLog::default(),
             lent: false,
             #[cfg(feature = "document-writer")]
             remarks: None,

@@ -41,6 +41,7 @@ impl Document {
             element,
             self.config.syntax,
             &self.entities,
+            &mut self.losses,
         )?;
         let element = Element {
             name,
@@ -81,7 +82,9 @@ impl Document {
         {
             return Err(Error::Unsupported("RDF root attributes"));
         }
-        let context = Context::document(self.scopes.base()).apply(attrs)?;
+        let outer = Context::document(self.scopes.base());
+        let context = outer.clone().apply(attrs)?;
+        self.losses.note_context(&outer, &context, attrs);
         self.push_frame(Frame::Root(context));
         self.saw_root();
         self.root_found = true;
@@ -132,8 +135,16 @@ impl Document {
 
     fn start_node(&mut self, element: Element<'_, '_>) -> Result<(), Error> {
         let inherited = self.inherited_context()?;
-        let context = self.languages.derive(inherited, element.attributes)?;
         let attrs = &*element.attributes;
+        let context = match self.languages.changed(&inherited, attrs)? {
+            Some(context) => {
+                self.losses.note_context(&inherited, &context, attrs);
+                let texts = Attributes::texts_of(&attrs.properties);
+                self.losses.note_texts(&context, texts);
+                context
+            }
+            None => inherited,
+        };
         if attrs.resource.is_some() || attrs.datatype.is_some() || attrs.parse_type.is_some() {
             return Err(Error::Unsupported("node property attributes"));
         }
