@@ -126,6 +126,8 @@ impl NamespaceScopes {
     ) -> Result<(), Error> {
         self.depth += 1;
         self.held.enter();
+        // The tokenizer keeps the name for the end tag.
+        self.held.hold(element.name().as_ref().len())?;
         // Most elements declare no namespaces; a byte search of the raw
         // attributes avoids decoding them a second time.
         let raw = element.attributes_raw().as_bytes();

@@ -5,7 +5,7 @@ use rdf_structural_model::{BlankNodeId, LiteralFacets, Subject, Term, Triple};
 use crate::Error;
 use crate::frame::PropertyValue;
 
-/// Counts the text that is held until an element closes: its namespace
+/// Counts the text that is held until an element closes: its name, namespace
 /// declarations, base, language, subject, predicate and value. Short names can
 /// stand for long IRIs, so it is counted as it is resolved. Text that an
 /// element shares with the one around it counts once.
