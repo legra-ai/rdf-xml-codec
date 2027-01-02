@@ -40,7 +40,7 @@ encoding_rs = "0.8.44"
 sort-governor = "0.4.29"
 # Competitors, benchmarked in benches/comparison only.
 futures = "0.3.34"
-oxixml-model = "0.1.3"
+oxixml-model = "0.2.0"
 oxixml-rdfxml = { version = "0.1.3", features = ["async-tokio"] }
 oxrdf = { version = "0.3.6", features = ["rdf-12"] }
 oxrdfxml = { version = "0.2.6", features = ["async-tokio", "rdf-12"] }
