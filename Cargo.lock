@@ -1071,7 +1071,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "ryu-js",
- "thiserror 1.0.69",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1083,7 +1083,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "rand",
- "thiserror 1.0.69",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1096,7 +1096,7 @@ dependencies = [
  "oxrdf",
  "oxrdfxml",
  "oxttl",
- "thiserror 1.0.69",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1109,7 +1109,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "quick-xml 0.42.0",
- "thiserror 1.0.69",
+ "thiserror 2.0.27",
  "tokio",
 ]
 
@@ -1119,7 +1119,7 @@ version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1be10653cd3233084af84f5c13956751749187bcc23893fb6a6648450b31700"
 dependencies = [
- "thiserror 1.0.69",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1132,7 +1132,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "oxrdf",
- "thiserror 1.0.69",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1323,9 +1323,9 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rdf-canonical-form"
-version = "0.0.20"
+version = "0.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1c99b0399eb58041731c7604ee0278e6ac4d9ed4fdc45c9a413d987f9ce2ede"
+checksum = "74d4f2eeff49441a6375c867c7cffef776d8dd6a7765aa45dc6d46d6ca4826c0"
 dependencies = [
  "blake3",
  "futures-util",
@@ -2214,9 +2214,9 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xml-input"
-version = "0.0.6"
+version = "0.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d38703cdf76ef39bc9da77c5eac7843c6764fe814fc1510ccfcd5be7c12a12df"
+checksum = "b87551c436f18bf80018f25fbf4be194ba72a54f22bab273bc11da8d0185ad8e"
 dependencies = [
  "encoding_rs",
  "iri-namespace",
